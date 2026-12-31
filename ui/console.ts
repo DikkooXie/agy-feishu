@@ -124,17 +124,36 @@ interface QrWizardSession {
   statusText: string;
 }
 
+// ---- Crisp Uniform SVG Icons (1.65px stroke) ----
+const ICONS = {
+  brand: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L3 8l9 5 9-5-9-5z"/><path d="M3 16l9 5 9-5"/><path d="M3 12l9 5 9-5"/></svg>`,
+  bot: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="3"/><path d="M12 4v4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg>`,
+  link: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
+  shield: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z"/></svg>`,
+  activity: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`,
+  external: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7"/><path d="M10 14L21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>`,
+  refresh: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
+  plus: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  qr: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>`,
+  key: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3"/></svg>`,
+  group: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  thread: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
+  stop: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`,
+  chevron: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+};
+
 let state: DashboardState | null = null;
 let isInConversationPane = false;
-let currentTab: 'bots' | 'bindings' | 'permissions' | 'queue' = 'bots';
+let currentTab: 'bots' | 'bindings' | 'permissions' | 'queue' = 'bindings';
 let editingBotId: string | null = null;
 let showBotWizard = false;
 let wizardMode: 'qr' | 'manual' = 'qr';
 let qrSession: QrWizardSession | null = null;
 let qrPollTimer: number | null = null;
 let qrLoading = false;
+let showAddPermForm = false;
 
-// Visual Binding Picker State (zero manual ID copy-paste)
+// Visual Binding Picker State
 let bindBotId = '';
 let bindConvId = '';
 let bindChatId = '';
@@ -145,11 +164,124 @@ let bindTrigger: 'mention' | 'all' = 'mention';
 let chatSearchQuery = '';
 let showCreateGroupBox = false;
 let creatingGroup = false;
-let feishuChatsByBot: Record<string, { loading: boolean; loaded: boolean; chats: FeishuChatItem[]; error?: string }> = {};
-let feishuThreadsByChat: Record<string, { loading: boolean; loaded: boolean; threads: FeishuThreadItem[]; error?: string }> = {};
+let feishuChatsByBot: Record<
+  string,
+  { loading: boolean; loaded: boolean; chats: FeishuChatItem[]; error?: string }
+> = {};
+let feishuThreadsByChat: Record<
+  string,
+  { loading: boolean; loaded: boolean; threads: FeishuThreadItem[]; error?: string }
+> = {};
 
 let toastMsg = '';
 let toastKind: 'info' | 'success' | 'error' = 'info';
+
+const app = new App({ name: 'agy-feishu', version: '0.1.0' }, {});
+
+function esc(s: unknown): string {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showToast(msg: string, kind: 'info' | 'success' | 'error' = 'info'): void {
+  toastMsg = msg;
+  toastKind = kind;
+  render();
+  window.setTimeout(() => {
+    if (toastMsg === msg) {
+      toastMsg = '';
+      render();
+    }
+  }, 4000);
+}
+
+function stopQrPolling(): void {
+  if (qrPollTimer !== null) {
+    window.clearTimeout(qrPollTimer);
+    qrPollTimer = null;
+  }
+}
+
+function scheduleQrPoll(delayMs: number): void {
+  stopQrPolling();
+  if (!qrSession) return;
+  const activeSessionId = qrSession.sessionId;
+  qrPollTimer = window.setTimeout(async () => {
+    if (!qrSession || qrSession.sessionId !== activeSessionId) return;
+    const res = await callTool<{
+      status: string;
+      error?: string;
+      createdBotName?: string;
+      autoOwnerOpenId?: string | null;
+      dashboard?: DashboardState;
+    }>('app_qr_register_poll', { sessionId: activeSessionId });
+
+    if (!qrSession || qrSession.sessionId !== activeSessionId) return;
+    if (!res) {
+      scheduleQrPoll(5000);
+      return;
+    }
+
+    if (res.status === 'completed') {
+      stopQrPolling();
+      qrSession = null;
+      showBotWizard = false;
+      if (res.dashboard) state = res.dashboard;
+      const ownerNote = res.autoOwnerOpenId ? '，并已自动设你为 Owner' : '';
+      showToast(`机器人「${res.createdBotName || '新机器人'}」已上线${ownerNote}`, 'success');
+      return;
+    }
+
+    if (res.status === 'pending') {
+      qrSession.statusText = '等待手机飞书扫码确认…';
+      render();
+      scheduleQrPoll(qrSession.interval * 1000);
+      return;
+    }
+
+    if (res.status === 'slow_down') {
+      qrSession.interval = Math.min(15, qrSession.interval + 3);
+      scheduleQrPoll(qrSession.interval * 1000);
+      return;
+    }
+
+    stopQrPolling();
+    qrSession.statusText = res.error || '创建未完成，请重新生成二维码。';
+    render();
+  }, delayMs);
+}
+
+async function callTool<T = DashboardState>(
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<T | null> {
+  try {
+    const res = await app.callServerTool({ name, arguments: args });
+    if (res.isError) {
+      const txt =
+        res.content?.find((c): c is { type: 'text'; text: string } => c.type === 'text')?.text ||
+        '操作失败';
+      showToast(txt, 'error');
+      return null;
+    }
+    return (res.structuredContent as T) || null;
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err), 'error');
+    return null;
+  }
+}
+
+async function refresh(): Promise<void> {
+  const next = await callTool<DashboardState>('app_get_dashboard');
+  if (next) {
+    state = next;
+    ensureBindingDefaults(next);
+    render();
+  }
+}
 
 function ensureBindingDefaults(s: DashboardState): void {
   if (!bindBotId || !s.bots.some((b) => b.id === bindBotId)) {
@@ -223,116 +355,9 @@ async function loadFeishuThreads(botId: string, chatId: string, force = false): 
   render();
 }
 
-function stopQrPolling(): void {
-  if (qrPollTimer !== null) {
-    window.clearTimeout(qrPollTimer);
-    qrPollTimer = null;
-  }
-}
-
-function scheduleQrPoll(delayMs: number): void {
-  stopQrPolling();
-  if (!qrSession) return;
-  const activeSessionId = qrSession.sessionId;
-  qrPollTimer = window.setTimeout(async () => {
-    if (!qrSession || qrSession.sessionId !== activeSessionId) return;
-    const res = await callTool<{
-      status: string;
-      error?: string;
-      createdBotName?: string;
-      autoOwnerOpenId?: string | null;
-      dashboard?: DashboardState;
-    }>('app_qr_register_poll', { sessionId: activeSessionId });
-
-    if (!qrSession || qrSession.sessionId !== activeSessionId) return;
-    if (!res) {
-      scheduleQrPoll(5000);
-      return;
-    }
-
-    if (res.status === 'completed') {
-      stopQrPolling();
-      qrSession = null;
-      showBotWizard = false;
-      if (res.dashboard) state = res.dashboard;
-      const ownerNote = res.autoOwnerOpenId ? '，已自动将你设为 Owner' : '';
-      showToast(`🎉 机器人「${res.createdBotName || '新机器人'}」创建并上线成功${ownerNote}！`, 'success');
-      return;
-    }
-
-    if (res.status === 'pending') {
-      qrSession.statusText = '⏳ 等待手机飞书扫码确认中…';
-      render();
-      scheduleQrPoll(qrSession.interval * 1000);
-      return;
-    }
-
-    if (res.status === 'slow_down') {
-      qrSession.interval = Math.min(15, qrSession.interval + 3);
-      scheduleQrPoll(qrSession.interval * 1000);
-      return;
-    }
-
-    // expired / denied / error
-    stopQrPolling();
-    qrSession.statusText = `⚠️ ${res.error || '创建未完成，请重新生成二维码。'}`;
-    render();
-  }, delayMs);
-}
-
-const app = new App({ name: 'agy-feishu', version: '0.1.0' }, {});
-
-function showToast(msg: string, kind: 'info' | 'success' | 'error' = 'info'): void {
-  toastMsg = msg;
-  toastKind = kind;
-  render();
-  setTimeout(() => {
-    if (toastMsg === msg) {
-      toastMsg = '';
-      render();
-    }
-  }, 4000);
-}
-
-function esc(s: unknown): string {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-async function callTool<T = DashboardState>(
-  name: string,
-  args: Record<string, unknown> = {},
-): Promise<T | null> {
-  try {
-    const res = await app.callServerTool({ name, arguments: args });
-    if (res.isError) {
-      const txt =
-        res.content?.find((c): c is { type: 'text'; text: string } => c.type === 'text')?.text ||
-        'Tool call failed';
-      showToast(txt, 'error');
-      return null;
-    }
-    return (res.structuredContent as T) || null;
-  } catch (err) {
-    showToast(err instanceof Error ? err.message : String(err), 'error');
-    return null;
-  }
-}
-
-async function refresh(): Promise<void> {
-  const next = await callTool<DashboardState>('app_get_dashboard');
-  if (next) {
-    state = next;
-    render();
-  }
-}
-
 function renderStatusBadge(status: string): string {
   const map: Record<string, { label: string; cls: string }> = {
-    connected: { label: '已连接', cls: 'badge-success' },
+    connected: { label: '在线', cls: 'badge-success' },
     connecting: { label: '连接中', cls: 'badge-info' },
     disconnected: { label: '已停用', cls: 'badge-muted' },
     error: { label: '异常', cls: 'badge-danger' },
@@ -341,212 +366,17 @@ function renderStatusBadge(status: string): string {
   return `<span class="badge ${m.cls}">${esc(m.label)}</span>`;
 }
 
-function renderBotsTab(s: DashboardState): string {
-  const editingBot = editingBotId ? s.bots.find((b) => b.id === editingBotId) || null : null;
-
-  const listHtml =
-    s.bots.length === 0
-      ? `<div class="empty-box">还没有配置飞书机器人。点击右上角「+ 新建机器人」添加第一个机器人（后续可随时添加多个机器人按权限隔离）。</div>`
-      : s.bots
-          .map(
-            (b) => `
-        <div class="card">
-          <div class="card-row">
-            <div>
-              <div class="card-title">${esc(b.name)} ${renderStatusBadge(b.status)}</div>
-              <div class="meta">
-                App ID: <code>${esc(b.appId)}</code> · 平台: <code>${esc(b.domain)}</code>
-                ${b.defaultModel ? ` · 新建会话模型: <code>${esc(b.defaultModel)}</code>` : ''}
-                ${b.botOpenId ? ` · Bot OpenID: <code>${esc(b.botOpenId)}</code>` : ''}
-              </div>
-              <div class="meta">App Secret: <code>${esc(b.maskedSecret)}</code></div>
-              ${b.lastError ? `<div class="error-text">最近错误：${esc(b.lastError)}</div>` : ''}
-            </div>
-            <div class="actions">
-              <button class="btn" data-action="open-url" data-url="${esc(b.consoleUrls.appHome)}">🌐 应用后台</button>
-              <button class="btn" data-action="test-bot" data-id="${esc(b.id)}">测试连接</button>
-              <button class="btn" data-action="toggle-bot" data-id="${esc(b.id)}">${b.enabled ? '停用' : '启用'}</button>
-              <button class="btn" data-action="edit-bot" data-id="${esc(b.id)}">编辑</button>
-              <button class="btn btn-danger" data-action="delete-bot" data-id="${esc(b.id)}">删除</button>
-            </div>
-          </div>
-        </div>`,
-          )
-          .join('');
-
-  const qrPaneHtml = `
-    <div class="qr-box">
-      <p class="sub" style="margin-bottom: 10px;">
-        无需手动登录飞书开放平台填权限——点击下方按钮生成二维码，用<strong>手机飞书扫一扫确认</strong>，即可自动创建机器人、下发凭据并自动设你为 <strong>Owner</strong>。
-      </p>
-      ${
-        qrSession
-          ? `
-        <div class="qr-stage">
-          <div class="qr-svg-wrap">${qrSession.qrSvg}</div>
-          <div class="qr-info">
-            <div class="qr-status">${esc(qrSession.statusText)}</div>
-            <div class="meta">确认码：<code>${esc(qrSession.userCode)}</code></div>
-            <div class="actions" style="margin-top: 10px;">
-              <button type="button" class="btn btn-primary" data-action="open-qr-link">在浏览器中打开</button>
-              <button type="button" class="btn" data-action="copy-qr-link">复制链接</button>
-              <button type="button" class="btn" data-action="reset-qr">重新生成</button>
-            </div>
-          </div>
-        </div>`
-          : `
-        <form id="qr-bot-form" class="grid-form">
-          <div class="grid-2">
-            <label>
-              <span>机器人备注名（可选，留空自动用飞书名）</span>
-              <input name="name" placeholder="例如：研发助手 / 运维助手" />
-            </label>
-            <label>
-              <span>服务区域</span>
-              <select name="domain">
-                <option value="feishu" selected>飞书国内版 (feishu.cn)</option>
-                <option value="lark">Lark 国际版 (larksuite.com)</option>
-              </select>
-            </label>
-          </div>
-          <details class="guide-box">
-            <summary>⚙️ 高级选项（可选）</summary>
-            <div class="guide-body">
-              <label>
-                <span>仅 <code>/new</code> 新建会话时的默认模型（挂载已有会话始终跟随原会话模型，不做覆盖）</span>
-                <select name="defaultModel">
-                  <option value="" selected>跟随 Antigravity 默认</option>
-                  <option value="flash">flash（均衡快速）</option>
-                  <option value="pro">pro（强推理）</option>
-                  <option value="flash_lite">flash_lite（极速轻量）</option>
-                </select>
-              </label>
-            </div>
-          </details>
-          <div class="actions">
-            <button type="submit" class="btn btn-primary" ${qrLoading ? 'disabled' : ''}>
-              ${qrLoading ? '正在生成二维码…' : '📱 生成飞书扫码创建二维码'}
-            </button>
-          </div>
-        </form>`
-      }
-    </div>
-  `;
-
-  const manualPaneHtml = `
-    <details class="guide-box">
-      <summary>📘 手动在飞书开放平台配置指引（可选展开，支持一键复制权限 JSON）</summary>
-      <div class="guide-body">
-        ${s.setupGuide.steps.map((st) => `<div>${esc(st)}</div>`).join('')}
-        <div class="copy-header">
-          <span>批量导入权限 JSON</span>
-          <button class="btn btn-sm" data-action="copy-perms-json">复制 JSON</button>
-        </div>
-        <pre class="code-box">${esc(s.setupGuide.permissionsJson)}</pre>
-      </div>
-    </details>
-
-    <form id="bot-form" class="grid-form">
-      <input type="hidden" name="id" value="${esc(editingBot?.id || '')}" />
-      <label>
-        <span>机器人名称（用于区分用途与权限）</span>
-        <input name="name" required placeholder="例如：研发协作机器人 / 运维值守机器人" value="${esc(editingBot?.name || '')}" />
-      </label>
-      <label>
-        <span>App ID</span>
-        <input name="appId" required placeholder="cli_xxxxxxxxxxxx" value="${esc(editingBot?.appId || '')}" />
-      </label>
-      <label>
-        <span>App Secret（存入 ${esc(s.secretsBackend)}，对大模型完全不可见）</span>
-        <input name="appSecret" type="password" ${editingBot ? '' : 'required'} placeholder="${editingBot ? '留空表示保持原 Secret 不变' : '输入飞书 App Secret'}" />
-      </label>
-      <div class="grid-2">
-        <label>
-          <span>服务区域</span>
-          <select name="domain">
-            <option value="feishu" ${(editingBot?.domain || 'feishu') === 'feishu' ? 'selected' : ''}>飞书国内版 (feishu.cn)</option>
-            <option value="lark" ${editingBot?.domain === 'lark' ? 'selected' : ''}>Lark 国际版 (larksuite.com)</option>
-          </select>
-        </label>
-        <label>
-          <span>新建会话模型（挂载已有会话不覆盖）</span>
-          <select name="defaultModel">
-            ${[
-              { v: '', l: '跟随 Antigravity 默认' },
-              { v: 'flash', l: 'flash' },
-              { v: 'pro', l: 'pro' },
-              { v: 'flash_lite', l: 'flash_lite' },
-            ]
-              .map(
-                (m) =>
-                  `<option value="${m.v}" ${(editingBot?.defaultModel || '') === m.v ? 'selected' : ''}>${m.l}</option>`,
-              )
-              .join('')}
-          </select>
-        </label>
-      </div>
-      <label class="checkbox-row">
-        <input type="checkbox" name="enabled" ${(editingBot?.enabled ?? true) ? 'checked' : ''} />
-        <span>保存后立即启用长连接</span>
-      </label>
-      <div class="actions">
-        <button type="button" class="btn" data-action="test-bot-form">测试凭据</button>
-        <button type="submit" class="btn btn-primary">保存机器人</button>
-      </div>
-    </form>
-  `;
-
-  const wizardHtml =
-    showBotWizard || editingBot
-      ? `
-      <div class="card form-card">
-        <div class="card-row" style="margin-bottom: 12px;">
-          <div class="card-title">${editingBot ? `编辑机器人：${esc(editingBot.name)}` : '新建飞书机器人'}</div>
-          <button class="btn" data-action="close-bot-form">取消</button>
-        </div>
-
-        ${
-          editingBot
-            ? manualPaneHtml
-            : `
-          <div class="mode-switch">
-            <button type="button" class="tab ${wizardMode === 'qr' ? 'active' : ''}" data-action="wizard-mode-qr">📱 扫码一键创建（推荐）</button>
-            <button type="button" class="tab ${wizardMode === 'manual' ? 'active' : ''}" data-action="wizard-mode-manual">🔑 已有凭据手动填入</button>
-          </div>
-          ${wizardMode === 'qr' ? qrPaneHtml : manualPaneHtml}
-        `
-        }
-      </div>`
-      : '';
-
-  return `
-    <div class="section-header">
-      <div>
-        <h2>多机器人管理</h2>
-        <p class="sub">每个机器人独立持有凭据、长连接和权限边界，可随时增删扩充。</p>
-      </div>
-      <button class="btn btn-primary" data-action="open-bot-wizard">+ 新建机器人</button>
-    </div>
-    ${wizardHtml}
-    ${listHtml}
-  `;
-}
-
+// ---- Tab 1: Bindings ----
 function renderBindingsTab(s: DashboardState): string {
   ensureBindingDefaults(s);
 
   if (s.bots.length === 0) {
     return `
-      <div class="section-header">
-        <div>
-          <h2>会话绑定</h2>
-          <p class="sub">先添加一个飞书机器人，即可在这里直接点选飞书群完成绑定。</p>
-        </div>
-      </div>
-      <div class="empty-box">
-        还没有可用的飞书机器人。
-        <div style="margin-top: 10px;">
-          <button class="btn btn-primary" data-action="go-create-bot">📱 扫码一键新建机器人</button>
+      <div class="empty">
+        <div class="empty-title">还没有接入飞书机器人</div>
+        <div class="empty-desc">先通过手机飞书扫码创建一个机器人，即可在这里直接点选群聊并挂载 Antigravity 会话。</div>
+        <div style="margin-top: 14px;">
+          <button class="btn btn-primary" data-action="go-create-bot">${ICONS.qr} 扫码新建机器人</button>
         </div>
       </div>
     `;
@@ -575,274 +405,472 @@ function renderBindingsTab(s: DashboardState): string {
 
   const convOptions = s.conversations
     .map((c, idx) => {
-      const tag =
+      const prefix =
         s.detectedConversationId && c.id === s.detectedConversationId
-          ? '📍 当前会话 · '
+          ? '当前会话 · '
           : idx === 0
-            ? '⭐ 最近活跃 · '
+            ? '最近活跃 · '
             : '';
-      return `<option value="${esc(c.id)}" ${c.id === bindConvId ? 'selected' : ''}>${tag}${esc(c.title)} [${esc(c.id.slice(0, 8))}]</option>`;
+      return `<option value="${esc(c.id)}" ${c.id === bindConvId ? 'selected' : ''}>${prefix}${esc(c.title)}</option>`;
     })
     .join('');
 
-  const groupListHtml = chatCache?.loading
-    ? `<div class="empty-box">⏳ 正在从飞书拉取机器人「${esc(selectedBot.botName || selectedBot.name)}」所在的群列表…</div>`
-    : chatCache?.error
-      ? `<div class="empty-box">
-          <div class="error-text">拉取群列表失败：${esc(chatCache.error)}</div>
-          <div class="meta" style="margin-top:6px;">请确认该机器人已开通 <code>im:chat:readonly</code> 权限并重新刷新。</div>
-          <div style="margin-top:8px;"><button type="button" class="btn" data-action="refresh-chats">🔄 重试拉取</button></div>
-        </div>`
-      : allChats.length === 0
-        ? `<div class="empty-box">
-            <div>机器人 <strong>${esc(selectedBot.botName || selectedBot.name)}</strong> 目前还没加入任何飞书群。</div>
-            <div class="meta" style="margin-top:6px;">你可以直接点上方「➕ 一键新建飞书协作群」，或者在飞书里把机器人拉进现有群后点「🔄 刷新群列表」。</div>
-          </div>`
-        : `
-          ${
-            allChats.length > 5
-              ? `<input id="chat-search-input" class="search-input" placeholder="🔍 搜索飞书群名称…" value="${esc(chatSearchQuery)}" />`
-              : ''
-          }
-          <div class="picker-grid">
-            ${filteredChats
-              .map((c) => {
-                const isSelected = c.chatId === bindChatId;
-                const existingBind = s.bindings.find(
-                  (b) => b.botId === selectedBot.id && b.chatId === c.chatId && !b.threadId,
-                );
-                return `
-                  <button type="button" class="picker-card ${isSelected ? 'selected' : ''}" data-action="pick-chat" data-chatid="${esc(c.chatId)}">
-                    <div class="picker-title">
-                      <span>${c.chatMode === 'topic' ? '🧵' : '💬'} ${esc(c.name)}</span>
-                      ${existingBind ? '<span class="badge badge-success">已绑定</span>' : ''}
-                    </div>
-                    ${c.description ? `<div class="meta">${esc(c.description.slice(0, 60))}</div>` : ''}
-                  </button>`;
-              })
-              .join('')}
-          </div>`;
+  let groupListHtml = '';
+  if (chatCache?.loading) {
+    groupListHtml = `
+      <div class="panel-plain form-stack" style="gap: 10px;">
+        <div class="skeleton" style="width: 48%;"></div>
+        <div class="skeleton" style="width: 72%;"></div>
+        <div class="skeleton" style="width: 38%;"></div>
+      </div>`;
+  } else if (chatCache?.error) {
+    groupListHtml = `
+      <div class="empty">
+        <div class="empty-title">拉取群列表失败</div>
+        <div class="empty-desc">${esc(chatCache.error)}</div>
+        <div style="margin-top: 10px;">
+          <button type="button" class="btn btn-sm" data-action="refresh-chats">${ICONS.refresh} 重试</button>
+        </div>
+      </div>`;
+  } else if (allChats.length === 0) {
+    groupListHtml = `
+      <div class="empty">
+        <div class="empty-title">机器人「${esc(selectedBot.botName || selectedBot.name)}」尚未加入群聊</div>
+        <div class="empty-desc">在飞书把该机器人拉进已有群后点「刷新」，或直接点击「新建协作群」。</div>
+      </div>`;
+  } else {
+    groupListHtml = `
+      ${
+        allChats.length > 5
+          ? `<input id="chat-search-input" class="input" style="margin-bottom: 8px;" placeholder="搜索飞书群名称…" value="${esc(chatSearchQuery)}" />`
+          : ''
+      }
+      <div class="picker-list">
+        ${filteredChats
+          .map((c) => {
+            const isSelected = c.chatId === bindChatId;
+            const existingBind = s.bindings.find(
+              (b) => b.botId === selectedBot.id && b.chatId === c.chatId && !b.threadId,
+            );
+            return `
+              <button type="button" class="picker-row ${isSelected ? 'selected' : ''}" data-action="pick-chat" data-chatid="${esc(c.chatId)}">
+                <div class="picker-left">
+                  <span class="radio-ring"></span>
+                  <div style="min-width: 0; flex: 1;">
+                    <div class="picker-name">${esc(c.name)}</div>
+                    ${c.description ? `<div class="picker-desc">${esc(c.description)}</div>` : ''}
+                  </div>
+                </div>
+                <div class="actions" style="flex-shrink: 0;">
+                  ${c.chatMode === 'topic' ? '<span class="badge badge-muted">话题群</span>' : ''}
+                  ${existingBind ? '<span class="badge badge-success">已绑定</span>' : ''}
+                </div>
+              </button>`;
+          })
+          .join('')}
+      </div>`;
+  }
 
   const threadKey = `${selectedBot.id}:${bindChatId}`;
   const threadCache = feishuThreadsByChat[threadKey];
-  const threadPickerHtml =
-    bindChatId && bindScope === 'thread'
-      ? `
-        <div class="sub-box">
-          <div class="card-row" style="margin-bottom:8px;">
-            <span class="meta"><strong>选择要绑定的话题（自动拉取群内最近消息/话题）：</strong></span>
-            <button type="button" class="btn btn-sm" data-action="refresh-threads">🔄 刷新话题</button>
-          </div>
-          ${
-            threadCache?.loading
-              ? `<div class="meta">⏳ 正在拉取群内话题…</div>`
-              : threadCache?.error
-                ? `<div class="error-text">拉取话题失败：${esc(threadCache.error)}</div>`
-                : (threadCache?.threads || []).length === 0
-                  ? `<div class="meta">该群暂无历史消息，可先在飞书群里发一条话题消息后点刷新，或选择「绑定整个群」。</div>`
-                  : `<div class="picker-grid">
-                      ${(threadCache?.threads || [])
-                        .map(
-                          (t) => `
-                        <button type="button" class="picker-card ${bindThreadId === t.threadId ? 'selected' : ''}" data-action="pick-thread" data-threadid="${esc(t.threadId)}">
-                          <div class="picker-title">🧵 ${esc(t.preview)}</div>
-                          <div class="meta"><code>${esc(t.threadId.slice(0, 14))}</code></div>
-                        </button>`,
-                        )
-                        .join('')}
-                    </div>`
-          }
-        </div>`
-      : '';
-
-  const createGroupHtml = showCreateGroupBox
-    ? `
-      <form id="create-chat-form" class="sub-box grid-form">
-        <div class="card-title" style="font-size: 13px;">➕ 一键在飞书新建协作群（自动拉入机器人与 Owner）</div>
-        <div class="grid-2">
-          <input name="groupName" required placeholder="群名称，例如：Antigravity 协作群" value="${esc(selectedConv ? `AGY · ${selectedConv.title.slice(0, 20)}` : 'Antigravity 协作群')}" />
-          <div class="actions">
-            <button type="submit" class="btn btn-primary" ${creatingGroup ? 'disabled' : ''}>${creatingGroup ? '创建中…' : '创建并选中'}</button>
-            <button type="button" class="btn" data-action="toggle-create-group">取消</button>
-          </div>
-        </div>
-      </form>`
-    : '';
-
-  const rows =
-    s.bindings.length === 0
-      ? `<div class="empty-box">还没有已保存的绑定记录。在上方选好会话和飞书群，点「确认绑定」即可生效。</div>`
-      : s.bindings
-          .map((b) => {
-            const botName = s.bots.find((x) => x.id === b.botId)?.name || b.botId;
-            const convTitle =
-              s.conversations.find((c) => c.id === b.conversationId)?.title ||
-              b.conversationId.slice(0, 8);
-            const chatName =
-              feishuChatsByBot[b.botId]?.chats.find((c) => c.chatId === b.chatId)?.name ||
-              b.title ||
-              b.chatId;
-            return `
-              <div class="card">
-                <div class="card-row">
-                  <div>
-                    <div class="card-title">
-                      ${b.threadId ? '🧵' : '💬'} ${esc(chatName)} ↔ ${esc(convTitle)}
-                    </div>
-                    <div class="meta">
-                      机器人: <strong>${esc(botName)}</strong> · 会话: <code>${esc(b.conversationId.slice(0, 8))}</code>
-                      ${b.threadId ? ` · 话题: <code>${esc(b.threadId.slice(0, 12))}</code>` : ' · 群级绑定'}
-                      · 双向同步: <strong>${b.bidirectionalSync ? '开启' : '关闭'}</strong>
-                    </div>
-                  </div>
-                  <div class="actions">
-                    <button class="btn" data-action="toggle-sync" data-id="${esc(b.id)}">${b.bidirectionalSync ? '关闭同步' : '开启同步'}</button>
-                    <button class="btn btn-danger" data-action="delete-binding" data-id="${esc(b.id)}">解绑</button>
-                  </div>
+  let threadHtml = '';
+  if (bindChatId && bindScope === 'thread') {
+    if (threadCache?.loading) {
+      threadHtml = `<div class="skeleton" style="width: 60%;"></div>`;
+    } else if (threadCache?.error) {
+      threadHtml = `<div class="error-text">${esc(threadCache.error)}</div>`;
+    } else if ((threadCache?.threads || []).length === 0) {
+      threadHtml = `<div class="section-sub">该群暂无可选话题，可先在群内发一条消息后刷新，或改为绑定整个群。</div>`;
+    } else {
+      threadHtml = `
+        <div class="picker-list">
+          ${(threadCache?.threads || [])
+            .map(
+              (t) => `
+              <button type="button" class="picker-row ${bindThreadId === t.threadId ? 'selected' : ''}" data-action="pick-thread" data-threadid="${esc(t.threadId)}">
+                <div class="picker-left">
+                  <span class="radio-ring"></span>
+                  <div class="picker-name">${esc(t.preview)}</div>
                 </div>
-              </div>`;
-          })
-          .join('');
+                <span class="mono">${esc(t.threadId.slice(0, 12))}</span>
+              </button>`,
+            )
+            .join('')}
+        </div>`;
+    }
+  }
 
-  const canSubmitVisual =
+  const canSubmit =
     Boolean(selectedBot?.id) &&
     Boolean(bindConvId) &&
     Boolean(bindChatId) &&
     (bindScope === 'chat' || Boolean(bindThreadId));
 
-  return `
-    <div class="section-header">
-      <div>
-        <h2>${isInConversationPane ? '📌 绑定当前会话到飞书' : '🔗 会话绑定（免填 ID）'}</h2>
-        <p class="sub">${
-          isInConversationPane
-            ? '你正在对话侧边栏中——直接点选飞书群，一键把当前 Antigravity 会话共享给团队协作。'
-            : '自动拉取机器人所在的飞书群和本机 Antigravity 会话，直接点选即可完成绑定。'
-        }</p>
-      </div>
-    </div>
+  const boundRows =
+    s.bindings.length === 0
+      ? `<div class="empty"><div class="empty-desc">暂无已绑定会话。在上方选好 Antigravity 会话与飞书群后点「确认绑定」即可。</div></div>`
+      : `
+        <div class="list">
+          ${s.bindings
+            .map((b) => {
+              const botName = s.bots.find((x) => x.id === b.botId)?.name || b.botId;
+              const convTitle =
+                s.conversations.find((c) => c.id === b.conversationId)?.title ||
+                b.conversationId.slice(0, 8);
+              const chatName =
+                feishuChatsByBot[b.botId]?.chats.find((c) => c.chatId === b.chatId)?.name ||
+                b.title ||
+                b.chatId;
+              return `
+                <div class="list-row">
+                  <div class="row-main">
+                    <div class="row-title">
+                      <span>${esc(chatName)}</span>
+                      <span style="color: var(--fg-muted); font-weight: 400;">↔</span>
+                      <span>${esc(convTitle)}</span>
+                    </div>
+                    <div class="row-meta">
+                      <span>机器人 ${esc(botName)}</span>
+                      <span>·</span>
+                      <span>${b.threadId ? '话题级绑定' : '群级绑定'}</span>
+                      <span>·</span>
+                      <span>${b.bidirectionalSync ? '双向同步已开' : '双向同步已关'}</span>
+                    </div>
+                  </div>
+                  <div class="actions">
+                    <button class="btn btn-sm btn-ghost" data-action="toggle-sync" data-id="${esc(b.id)}">${b.bidirectionalSync ? '关闭同步' : '开启同步'}</button>
+                    <button class="btn btn-sm btn-danger-ghost" data-action="delete-binding" data-id="${esc(b.id)}">解绑</button>
+                  </div>
+                </div>`;
+            })
+            .join('')}
+        </div>`;
 
-    <div class="card form-card">
-      <div class="grid-form">
-        <div class="grid-2">
-          <label>
-            <span>1. 选择 Antigravity 会话</span>
-            <select id="visual-conv-select">${convOptions || '<option value="">暂无本地会话</option>'}</select>
+  return `
+    <div class="section">
+      <div class="panel form-stack">
+        <div class="field-grid">
+          <label class="field">
+            <span class="field-label">Antigravity 会话</span>
+            <select id="visual-conv-select" class="select">${convOptions || '<option value="">暂无本地会话</option>'}</select>
           </label>
-          <label>
-            <span>2. 选择飞书机器人</span>
-            <select id="visual-bot-select">${botOptions}</select>
+          <label class="field">
+            <span class="field-label">飞书机器人</span>
+            <select id="visual-bot-select" class="select">${botOptions}</select>
           </label>
         </div>
 
         <div>
-          <div class="card-row" style="margin-bottom: 8px;">
-            <span class="meta" style="color: var(--color-text-primary, #1f2328); font-weight: 600;">3. 选择飞书群聊（自动获取）</span>
+          <div class="picker-toolbar">
+            <span class="field-label">目标飞书群</span>
             <div class="actions">
-              <button type="button" class="btn btn-sm" data-action="refresh-chats">🔄 刷新群列表</button>
-              <button type="button" class="btn btn-sm" data-action="toggle-create-group">➕ 一键新建飞书协作群</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-action="refresh-chats">${ICONS.refresh} 刷新</button>
+              <button type="button" class="btn btn-sm" data-action="toggle-create-group">${ICONS.plus} 新建协作群</button>
             </div>
           </div>
-          ${createGroupHtml}
+
+          ${
+            showCreateGroupBox
+              ? `
+            <form id="create-chat-form" class="inline-create">
+              <input name="groupName" class="input" required placeholder="输入新飞书群名称…" value="${esc(selectedConv ? `AGY · ${selectedConv.title.slice(0, 18)}` : 'Antigravity 协作群')}" />
+              <button type="submit" class="btn btn-primary btn-sm" ${creatingGroup ? 'disabled' : ''}>${creatingGroup ? '创建中…' : '创建并选中'}</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-action="toggle-create-group">取消</button>
+            </form>`
+              : ''
+          }
+
           ${groupListHtml}
         </div>
 
         ${
           bindChatId
             ? `
-          <div class="mode-switch" style="margin-bottom: 2px;">
-            <button type="button" class="tab ${bindScope === 'chat' ? 'active' : ''}" data-action="bind-scope-chat">💬 绑定整个群（推荐）</button>
-            <button type="button" class="tab ${bindScope === 'thread' ? 'active' : ''}" data-action="bind-scope-thread">🧵 仅绑定群内某个话题</button>
-          </div>
-          ${threadPickerHtml}
-          <div class="grid-2">
-            <label class="checkbox-row">
-              <input type="checkbox" id="visual-sync-check" ${bindSync ? 'checked' : ''} />
-              <span>开启桌面端双向同步（默认）</span>
-            </label>
-            <label>
-              <span>触发方式</span>
-              <select id="visual-trigger-select">
-                <option value="mention" ${bindTrigger === 'mention' ? 'selected' : ''}>仅 @机器人 触发（推荐）</option>
-                <option value="all" ${bindTrigger === 'all' ? 'selected' : ''}>无需 @ 直接触发</option>
+          <div class="opt-row">
+            <div class="segmented">
+              <button type="button" class="seg-btn ${bindScope === 'chat' ? 'active' : ''}" data-action="bind-scope-chat">${ICONS.group} 整个群</button>
+              <button type="button" class="seg-btn ${bindScope === 'thread' ? 'active' : ''}" data-action="bind-scope-thread">${ICONS.thread} 指定话题</button>
+            </div>
+            <div class="actions">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="visual-sync-check" ${bindSync ? 'checked' : ''} />
+                <span>桌面端双向同步</span>
+              </label>
+              <select id="visual-trigger-select" class="select" style="width: auto; height: 28px; font-size: 12px;">
+                <option value="mention" ${bindTrigger === 'mention' ? 'selected' : ''}>仅 @ 触发</option>
+                <option value="all" ${bindTrigger === 'all' ? 'selected' : ''}>全部消息</option>
               </select>
-            </label>
-          </div>`
+            </div>
+          </div>
+          ${threadHtml}`
             : ''
         }
 
-        <div class="actions">
-          <button type="button" class="btn btn-primary" data-action="save-visual-binding" ${canSubmitVisual ? '' : 'disabled'}>
-            ${
-              selectedChat
-                ? `🔗 确认绑定到「${esc(selectedChat.name)}」${bindScope === 'thread' ? '（话题）' : ''}`
-                : '请先在上方选择一个飞书群'
-            }
+        <div class="action-bar">
+          <button type="button" class="btn btn-primary" data-action="save-visual-binding" ${canSubmit ? '' : 'disabled'}>
+            ${ICONS.link} ${selectedChat ? `绑定到「${esc(selectedChat.name)}」` : '请先选择飞书群'}
           </button>
         </div>
 
-        <details class="guide-box" style="margin-top: 4px; margin-bottom: 0;">
-          <summary>🛠️ 高级：手动填写 Chat ID / 会话 UUID（备用）</summary>
-          <form id="binding-form" class="grid-form" style="margin-top: 8px;">
+        <details class="disclosure" style="margin: 0;">
+          <summary>${ICONS.chevron} 手动输入 ID</summary>
+          <form id="binding-form" class="disclosure-body form-stack">
             <input type="hidden" name="botId" value="${esc(selectedBot.id)}" />
-            <div class="grid-2">
-              <label>
-                <span>Antigravity Conversation ID</span>
-                <input name="conversationId" required value="${esc(bindConvId)}" placeholder="会话 UUID" />
+            <div class="field-grid">
+              <label class="field">
+                <span class="field-label">Conversation ID</span>
+                <input name="conversationId" class="input mono" required value="${esc(bindConvId)}" />
               </label>
-              <label>
-                <span>飞书 Chat ID (oc_xxx)</span>
-                <input name="chatId" required value="${esc(bindChatId)}" placeholder="oc_xxxxxxxxxxxx" />
+              <label class="field">
+                <span class="field-label">Chat ID (oc_xxx)</span>
+                <input name="chatId" class="input mono" required value="${esc(bindChatId)}" />
               </label>
             </div>
-            <div class="grid-2">
-              <label>
-                <span>飞书 Thread ID（可选）</span>
-                <input name="threadId" value="${esc(bindThreadId)}" placeholder="留空则为群级绑定" />
+            <div class="field-grid">
+              <label class="field">
+                <span class="field-label">Thread ID（可选）</span>
+                <input name="threadId" class="input mono" value="${esc(bindThreadId)}" />
               </label>
-              <label>
-                <span>备注标题（可选）</span>
-                <input name="title" placeholder="例如：核心后端协作群" />
+              <label class="field">
+                <span class="field-label">备注名（可选）</span>
+                <input name="title" class="input" />
               </label>
             </div>
             <input type="hidden" name="bidirectionalSync" value="on" />
             <input type="hidden" name="triggerMode" value="mention" />
-            <div class="actions">
-              <button type="submit" class="btn">保存手动绑定</button>
-            </div>
+            <div><button type="submit" class="btn btn-sm">保存手动绑定</button></div>
           </form>
         </details>
       </div>
     </div>
 
-    <h3 style="margin-top: 16px;">已绑定列表（${s.bindings.length}）</h3>
-    ${rows}
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">已绑定会话（${s.bindings.length}）</h2>
+      </div>
+      ${boundRows}
+    </div>
   `;
 }
 
+// ---- Tab 2: Bots ----
+function renderBotsTab(s: DashboardState): string {
+  const editingBot = editingBotId ? s.bots.find((b) => b.id === editingBotId) || null : null;
+
+  const qrPaneHtml = qrSession
+    ? `
+      <div class="qr-layout">
+        <div class="qr-frame">${qrSession.qrSvg}</div>
+        <div class="qr-copy">
+          <div class="qr-headline">${esc(qrSession.statusText)}</div>
+          <div class="row-meta" style="margin-bottom: 12px;">
+            <span>确认码</span>
+            <span class="badge badge-muted mono">${esc(qrSession.userCode)}</span>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn btn-primary btn-sm" data-action="open-qr-link">${ICONS.external} 浏览器打开</button>
+            <button type="button" class="btn btn-sm" data-action="copy-qr-link">复制链接</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-action="reset-qr">重新生成</button>
+          </div>
+        </div>
+      </div>`
+    : `
+      <form id="qr-bot-form" class="form-stack">
+        <div class="field-grid">
+          <label class="field">
+            <span class="field-label">备注名（可选，默认使用飞书机器人名）</span>
+            <input name="name" class="input" placeholder="例如：研发助手" />
+          </label>
+          <label class="field">
+            <span class="field-label">服务区域</span>
+            <select name="domain" class="select">
+              <option value="feishu" selected>飞书国内版 (feishu.cn)</option>
+              <option value="lark">Lark 国际版 (larksuite.com)</option>
+            </select>
+          </label>
+        </div>
+
+        <details class="disclosure">
+          <summary>${ICONS.chevron} 高级选项</summary>
+          <div class="disclosure-body">
+            <label class="field">
+              <span class="field-label">新建会话默认模型（挂载已有会话时始终跟随原会话模型）</span>
+              <select name="defaultModel" class="select">
+                <option value="" selected>跟随 Antigravity 默认</option>
+                <option value="flash">flash</option>
+                <option value="pro">pro</option>
+                <option value="flash_lite">flash_lite</option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        <div>
+          <button type="submit" class="btn btn-primary" ${qrLoading ? 'disabled' : ''}>
+            ${ICONS.qr} ${qrLoading ? '正在生成二维码…' : '生成飞书扫码创建二维码'}
+          </button>
+        </div>
+      </form>`;
+
+  const manualPaneHtml = `
+    <form id="bot-form" class="form-stack">
+      <input type="hidden" name="id" value="${esc(editingBot?.id || '')}" />
+      <div class="field-grid">
+        <label class="field">
+          <span class="field-label">机器人名称</span>
+          <input name="name" class="input" required placeholder="例如：研发协作机器人" value="${esc(editingBot?.name || '')}" />
+        </label>
+        <label class="field">
+          <span class="field-label">App ID</span>
+          <input name="appId" class="input mono" required placeholder="cli_xxxxxxxxxxxx" value="${esc(editingBot?.appId || '')}" />
+        </label>
+      </div>
+      <div class="field-grid">
+        <label class="field">
+          <span class="field-label">App Secret（存入系统钥匙串，对模型不可见）</span>
+          <input name="appSecret" class="input" type="password" ${editingBot ? '' : 'required'} placeholder="${editingBot ? '留空保持不变' : '输入飞书 App Secret'}" />
+        </label>
+        <label class="field">
+          <span class="field-label">服务区域</span>
+          <select name="domain" class="select">
+            <option value="feishu" ${(editingBot?.domain || 'feishu') === 'feishu' ? 'selected' : ''}>飞书国内版</option>
+            <option value="lark" ${editingBot?.domain === 'lark' ? 'selected' : ''}>Lark 国际版</option>
+          </select>
+        </label>
+      </div>
+      <div class="opt-row">
+        <label class="checkbox-inline">
+          <input type="checkbox" name="enabled" ${(editingBot?.enabled ?? true) ? 'checked' : ''} />
+          <span>保存后立即启用长连接</span>
+        </label>
+        <div class="actions">
+          <button type="button" class="btn btn-sm" data-action="test-bot-form">测试连接</button>
+          <button type="submit" class="btn btn-primary btn-sm">保存机器人</button>
+        </div>
+      </div>
+      <details class="disclosure">
+        <summary>${ICONS.chevron} 手动配置权限 JSON 模板</summary>
+        <div class="disclosure-body">
+          <div class="picker-toolbar">
+            <span class="section-sub">在飞书开放平台 → 权限管理 → 批量导入权限</span>
+            <button type="button" class="btn btn-sm" data-action="copy-perms-json">复制 JSON</button>
+          </div>
+          <pre class="code-block">${esc(s.setupGuide.permissionsJson)}</pre>
+        </div>
+      </details>
+    </form>`;
+
+  const wizardSection =
+    showBotWizard || editingBot
+      ? `
+      <div class="section">
+        <div class="panel form-stack">
+          <div class="section-head" style="margin-bottom: 0;">
+            <div class="section-title">${editingBot ? `编辑「${esc(editingBot.name)}」` : '新建飞书机器人'}</div>
+            <button type="button" class="btn btn-sm btn-ghost" data-action="close-bot-form">取消</button>
+          </div>
+          ${
+            editingBot
+              ? manualPaneHtml
+              : `
+            <div class="segmented" style="align-self: flex-start;">
+              <button type="button" class="seg-btn ${wizardMode === 'qr' ? 'active' : ''}" data-action="wizard-mode-qr">${ICONS.qr} 扫码一键创建</button>
+              <button type="button" class="seg-btn ${wizardMode === 'manual' ? 'active' : ''}" data-action="wizard-mode-manual">${ICONS.key} 已有凭据接入</button>
+            </div>
+            ${wizardMode === 'qr' ? qrPaneHtml : manualPaneHtml}`
+          }
+        </div>
+      </div>`
+      : '';
+
+  const botRows =
+    s.bots.length === 0
+      ? `
+        <div class="empty">
+          <div class="empty-title">暂无飞书机器人</div>
+          <div class="empty-desc">支持接入多个机器人并按团队/项目分别管理权限，点击右上角「新建机器人」开始。</div>
+        </div>`
+      : `
+        <div class="list">
+          ${s.bots
+            .map(
+              (b) => `
+            <div class="list-row">
+              <div class="row-main">
+                <div class="row-title">
+                  <span>${esc(b.name)}</span>
+                  ${renderStatusBadge(b.status)}
+                  ${b.botName && b.botName !== b.name ? `<span class="badge badge-muted">${esc(b.botName)}</span>` : ''}
+                </div>
+                <div class="row-meta">
+                  <span class="mono">${esc(b.appId)}</span>
+                  <span>·</span>
+                  <span>${b.domain === 'lark' ? 'Lark' : '飞书'}</span>
+                  <span>·</span>
+                  <span class="mono">${esc(b.maskedSecret)}</span>
+                </div>
+                ${b.lastError ? `<div class="error-text">${esc(b.lastError)}</div>` : ''}
+              </div>
+              <div class="actions">
+                <button class="btn btn-sm btn-ghost" data-action="open-url" data-url="${esc(b.consoleUrls.appHome)}">${ICONS.external} 应用后台</button>
+                <button class="btn btn-sm btn-ghost" data-action="test-bot" data-id="${esc(b.id)}">测试</button>
+                <button class="btn btn-sm btn-ghost" data-action="toggle-bot" data-id="${esc(b.id)}">${b.enabled ? '停用' : '启用'}</button>
+                <button class="btn btn-sm btn-ghost" data-action="edit-bot" data-id="${esc(b.id)}">编辑</button>
+                <button class="btn btn-sm btn-danger-ghost" data-action="delete-bot" data-id="${esc(b.id)}">删除</button>
+              </div>
+            </div>`,
+            )
+            .join('')}
+        </div>`;
+
+  return `
+    <div class="section">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">已接入机器人</h2>
+          <p class="section-sub">每个机器人独立维护长连接与成员权限，支持多机器人隔离。</p>
+        </div>
+        ${
+          !showBotWizard && !editingBot
+            ? `<button class="btn btn-primary btn-sm" data-action="open-bot-wizard">${ICONS.plus} 新建机器人</button>`
+            : ''
+        }
+      </div>
+      ${wizardSection}
+      ${botRows}
+    </div>
+  `;
+}
+
+// ---- Tab 3: Permissions ----
 function renderPermissionsTab(s: DashboardState): string {
   const botOptions = s.bots
     .map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`)
     .join('');
 
-  const recentBox =
+  const recentSection =
     s.recentUsers.length > 0
       ? `
-      <div class="card">
-        <div class="card-title" style="margin-bottom: 8px;">👀 最近在飞书 @ 过机器人的成员（一键快速授权）</div>
-        <div class="recent-list">
+      <div class="section">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">最近来访成员</h2>
+            <p class="section-sub">在飞书 @ 过机器人的成员会自动出现在这里，一键赋予角色。</p>
+          </div>
+        </div>
+        <div class="list">
           ${s.recentUsers
             .map(
               (u) => `
-            <div class="recent-row">
-              <div>
-                <strong>${esc(u.name)}</strong> <code>${esc(u.openId)}</code>
-                <span class="meta"> · 群 <code>${esc(u.chatId)}</code></span>
+            <div class="list-row">
+              <div class="row-main">
+                <div class="row-title">${esc(u.name)}</div>
+                <div class="row-meta"><span class="mono">${esc(u.openId)}</span></div>
               </div>
               <div class="actions">
-                <button class="btn btn-sm" data-action="quick-grant" data-bot="${esc(u.botId)}" data-openid="${esc(u.openId)}" data-name="${esc(u.name)}" data-role="owner">设为 Owner</button>
-                <button class="btn btn-sm" data-action="quick-grant" data-bot="${esc(u.botId)}" data-openid="${esc(u.openId)}" data-name="${esc(u.name)}" data-role="admin">设为 Admin</button>
-                <button class="btn btn-sm" data-action="quick-grant" data-bot="${esc(u.botId)}" data-openid="${esc(u.openId)}" data-name="${esc(u.name)}" data-role="collaborator">设为 Collaborator</button>
+                <button class="btn btn-sm btn-ghost" data-action="quick-grant" data-bot="${esc(u.botId)}" data-openid="${esc(u.openId)}" data-name="${esc(u.name)}" data-role="collaborator">协作者</button>
+                <button class="btn btn-sm btn-ghost" data-action="quick-grant" data-bot="${esc(u.botId)}" data-openid="${esc(u.openId)}" data-name="${esc(u.name)}" data-role="admin">Admin</button>
+                <button class="btn btn-sm" data-action="quick-grant" data-bot="${esc(u.botId)}" data-openid="${esc(u.openId)}" data-name="${esc(u.name)}" data-role="owner">Owner</button>
               </div>
             </div>`,
             )
@@ -851,195 +879,266 @@ function renderPermissionsTab(s: DashboardState): string {
       </div>`
       : '';
 
+  const addPermSection = showAddPermForm
+    ? `
+      <div class="section">
+        <form id="perm-form" class="panel form-stack">
+          <div class="section-head" style="margin-bottom: 0;">
+            <span class="section-title">添加成员权限</span>
+            <button type="button" class="btn btn-sm btn-ghost" data-action="toggle-add-perm">取消</button>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span class="field-label">机器人</span>
+              <select name="botId" class="select" required>${botOptions}</select>
+            </label>
+            <label class="field">
+              <span class="field-label">角色</span>
+              <select name="role" class="select">
+                <option value="collaborator" selected>Collaborator（对话与回答自己发起的问答）</option>
+                <option value="admin">Admin（管会话、打断、授协作者、答全部问答）</option>
+                <option value="owner">Owner（全部权限）</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span class="field-label">飞书 Open ID</span>
+              <input name="openId" class="input mono" required placeholder="ou_xxxxxxxxxxxx" />
+            </label>
+            <label class="field">
+              <span class="field-label">姓名备注（可选）</span>
+              <input name="displayName" class="input" placeholder="例如：张三" />
+            </label>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span class="field-label">生效范围</span>
+              <select name="scopeType" class="select">
+                <option value="global" selected>全局（该机器人所有群）</option>
+                <option value="chat">指定群 (chat_id)</option>
+                <option value="binding">指定绑定 (binding_id)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">范围 ID</span>
+              <input name="scopeId" class="input mono" value="*" />
+            </label>
+          </div>
+          <div>
+            <button type="submit" class="btn btn-primary btn-sm" ${s.bots.length === 0 ? 'disabled' : ''}>保存权限</button>
+          </div>
+        </form>
+      </div>`
+    : '';
+
+  const roleBadge = (role: string) =>
+    role === 'owner'
+      ? '<span class="badge badge-success">Owner</span>'
+      : role === 'admin'
+        ? '<span class="badge badge-info">Admin</span>'
+        : '<span class="badge badge-muted">Collaborator</span>';
+
   const permRows =
     s.permissions.length === 0
-      ? `<div class="empty-box">暂未配置成员权限。建议先添加自己的飞书 Open ID 为 <strong>Owner</strong>，之后也可以直接在飞书群里通过自然语言 <code>@机器人 给 @同事 开协作者权限</code>。</div>`
-      : s.permissions
-          .map((p) => {
-            const botName = s.bots.find((b) => b.id === p.botId)?.name || p.botId;
-            return `
-              <div class="card">
-                <div class="card-row">
-                  <div>
-                    <div class="card-title">
-                      ${esc(p.displayName || p.openId)}
-                      <span class="badge ${p.role === 'owner' ? 'badge-success' : p.role === 'admin' ? 'badge-info' : 'badge-muted'}">${esc(p.role.toUpperCase())}</span>
+      ? `
+        <div class="empty">
+          <div class="empty-title">暂未配置成员权限</div>
+          <div class="empty-desc">扫码创建机器人会自动将你设为 Owner；也可以在飞书群里直接 @机器人 用自然语言授权其他同事。</div>
+        </div>`
+      : `
+        <div class="list">
+          ${s.permissions
+            .map((p) => {
+              const botName = s.bots.find((b) => b.id === p.botId)?.name || p.botId;
+              return `
+                <div class="list-row">
+                  <div class="row-main">
+                    <div class="row-title">
+                      <span>${esc(p.displayName || p.openId)}</span>
+                      ${roleBadge(p.role)}
                     </div>
-                    <div class="meta">
-                      机器人: <strong>${esc(botName)}</strong> · Open ID: <code>${esc(p.openId)}</code> · 范围: <code>${esc(p.scopeType)}:${esc(p.scopeId)}</code>
+                    <div class="row-meta">
+                      <span>${esc(botName)}</span>
+                      <span>·</span>
+                      <span class="mono">${esc(p.openId)}</span>
+                      <span>·</span>
+                      <span>${p.scopeType === 'global' ? '全局' : `${p.scopeType}:${p.scopeId}`}</span>
                     </div>
                   </div>
                   <div class="actions">
-                    <button class="btn btn-danger" data-action="delete-perm" data-id="${esc(p.id)}">移除</button>
+                    <button class="btn btn-sm btn-danger-ghost" data-action="delete-perm" data-id="${esc(p.id)}">移除</button>
                   </div>
-                </div>
-              </div>`;
-          })
-          .join('');
+                </div>`;
+            })
+            .join('')}
+        </div>`;
 
   return `
-    <div class="section-header">
-      <div>
-        <h2>成员与权限分级</h2>
-        <p class="sub">Owner（全权） / Admin（管会话、打断、授协作者、答全部问答） / Collaborator（对话排队、答自己发起的问答）。</p>
+    ${recentSection}
+    <div class="section">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">成员与角色</h2>
+          <p class="section-sub">也可在飞书群内直接 @机器人 说「给 @张三 开协作者权限」。</p>
+        </div>
+        ${
+          !showAddPermForm && s.bots.length > 0
+            ? `<button class="btn btn-sm" data-action="toggle-add-perm">${ICONS.plus} 添加成员</button>`
+            : ''
+        }
       </div>
+      ${addPermSection}
+      ${permRows}
     </div>
-    ${recentBox}
-    <div class="card form-card">
-      <div class="card-title" style="margin-bottom: 10px;">手动添加或更新权限</div>
-      <form id="perm-form" class="grid-form">
-        <div class="grid-2">
-          <label>
-            <span>机器人</span>
-            <select name="botId" required>${botOptions || '<option value="">请先创建机器人</option>'}</select>
-          </label>
-          <label>
-            <span>角色</span>
-            <select name="role">
-              <option value="owner">Owner（所有者）</option>
-              <option value="admin">Admin（管理员）</option>
-              <option value="collaborator" selected>Collaborator（协作者）</option>
-            </select>
-          </label>
-        </div>
-        <div class="grid-2">
-          <label>
-            <span>飞书用户 Open ID (ou_xxx)</span>
-            <input name="openId" required placeholder="ou_xxxxxxxxxxxx" />
-          </label>
-          <label>
-            <span>姓名备注（可选）</span>
-            <input name="displayName" placeholder="例如：张三" />
-          </label>
-        </div>
-        <div class="grid-2">
-          <label>
-            <span>生效范围</span>
-            <select name="scopeType">
-              <option value="global" selected>全局（该机器人所有群）</option>
-              <option value="chat">指定飞书群 (chat_id)</option>
-              <option value="binding">指定会话绑定 (binding_id)</option>
-            </select>
-          </label>
-          <label>
-            <span>范围 ID（全局填 *）</span>
-            <input name="scopeId" value="*" placeholder="* 或 oc_xxx" />
-          </label>
-        </div>
-        <div class="actions">
-          <button type="submit" class="btn btn-primary" ${s.bots.length === 0 ? 'disabled' : ''}>保存权限</button>
-        </div>
-      </form>
-    </div>
-    ${permRows}
   `;
 }
 
+// ---- Tab 4: Queue ----
 function renderQueueTab(s: DashboardState): string {
+  const convName = (id: string) =>
+    s.conversations.find((c) => c.id === id)?.title || id.slice(0, 8);
+
   const turnsHtml =
     s.activeTurns.length === 0
-      ? `<div class="empty-box">当前没有正在运行的绑定会话。</div>`
-      : s.activeTurns
-          .map(
-            (t) => `
-          <div class="card">
-            <div class="card-row">
-              <div>
-                <div class="card-title">🟡 运行中：<code>${esc(t.conversationId)}</code></div>
-                <div class="meta">来源: <code>${esc(t.source)}</code> · 发起人: <strong>${esc(t.initiatorName || '桌面端')}</strong> · 打断状态: <code>${esc(t.interruptMode)}</code></div>
+      ? `<div class="empty"><div class="empty-desc">当前没有正在运行的绑定会话。</div></div>`
+      : `
+        <div class="list">
+          ${s.activeTurns
+            .map(
+              (t) => `
+            <div class="list-row">
+              <div class="row-main">
+                <div class="row-title">
+                  <span class="dot dot-pulse"></span>
+                  <span>${esc(convName(t.conversationId))}</span>
+                  <span class="badge badge-info">${t.source === 'feishu' ? '飞书触发' : '桌面端'}</span>
+                </div>
+                <div class="row-meta">
+                  <span>发起人 ${esc(t.initiatorName || '桌面端')}</span>
+                  ${t.interruptMode !== 'none' ? `<span>·</span><span class="badge badge-warn">中止中 (${esc(t.interruptMode)})</span>` : ''}
+                </div>
               </div>
               <div class="actions">
-                <button class="btn" data-action="interrupt-turn" data-conv="${esc(t.conversationId)}">🛑 打断当前</button>
-                <button class="btn btn-danger" data-action="abort-turn" data-conv="${esc(t.conversationId)}">⛔ 终止并清空</button>
+                <button class="btn btn-sm" data-action="interrupt-turn" data-conv="${esc(t.conversationId)}">${ICONS.stop} 打断当前</button>
+                <button class="btn btn-sm btn-danger" data-action="abort-turn" data-conv="${esc(t.conversationId)}">终止并清空</button>
               </div>
-            </div>
-          </div>`,
-          )
-          .join('');
+            </div>`,
+            )
+            .join('')}
+        </div>`;
 
   const qHtml =
     s.pendingQueue.length === 0
-      ? `<div class="empty-box">当前没有等待中的排队消息。</div>`
-      : s.pendingQueue
-          .map(
-            (q, i) => `
-          <div class="card">
-            <div class="card-title">#${i + 1} · ${esc(q.senderName)} → <code>${esc(q.conversationId.slice(0, 8))}</code> ${q.priority > 0 ? '<span class="badge badge-info">优先插队</span>' : ''}</div>
-            <div class="meta">${esc(q.content.slice(0, 160))}</div>
-          </div>`,
-          )
-          .join('');
+      ? `<div class="empty"><div class="empty-desc">当前没有等待中的排队消息。</div></div>`
+      : `
+        <div class="list">
+          ${s.pendingQueue
+            .map(
+              (q, i) => `
+            <div class="list-row">
+              <div class="row-main">
+                <div class="row-title">
+                  <span class="mono">#${i + 1}</span>
+                  <span>${esc(q.senderName)}</span>
+                  <span style="color: var(--fg-muted); font-weight: 400;">→</span>
+                  <span>${esc(convName(q.conversationId))}</span>
+                  ${q.priority > 0 ? '<span class="badge badge-info">插队</span>' : ''}
+                </div>
+                <div class="row-meta">${esc(q.content.slice(0, 120))}</div>
+              </div>
+            </div>`,
+            )
+            .join('')}
+        </div>`;
 
   return `
-    <div class="section-header">
-      <div>
-        <h2>运行状态与串行队列</h2>
-        <p class="sub">实时查看各会话执行进度，可在此直接触发「打断当前」或「终止并清空」。</p>
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">运行中（${s.activeTurns.length}）</h2>
       </div>
+      ${turnsHtml}
     </div>
-    <h3>正在执行</h3>
-    ${turnsHtml}
-    <h3 style="margin-top: 16px;">排队中（${s.pendingQueue.length}）</h3>
-    ${qHtml}
-  `;
-}
-
-function renderQuickBar(s: DashboardState): string {
-  const activeBot = s.bots.find((b) => b.id === bindBotId) || s.bots.find((b) => b.enabled) || s.bots[0];
-  const appHome = activeBot?.consoleUrls?.appHome || 'https://open.feishu.cn/app';
-
-  return `
-    <div class="quickbar">
-      <span class="quickbar-label">⚡ 快捷入口${activeBot ? `（${esc(activeBot.name)}）` : ''}</span>
-      <div class="actions">
-        <button class="btn btn-sm" data-action="jump-bindings">📌 绑定会话</button>
-        <button class="btn btn-sm" data-action="open-url" data-url="${esc(appHome)}">🌐 飞书应用后台</button>
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">排队中（${s.pendingQueue.length}）</h2>
       </div>
+      ${qHtml}
     </div>
   `;
 }
 
+// ---- Root Render ----
 function render(): void {
   const root = document.getElementById('root');
   if (!root) return;
 
   if (!state) {
-    root.innerHTML = `<div class="loading">正在加载 agy-feishu 控制台…</div>`;
+    root.innerHTML = `
+      <div class="shell" style="padding-top: 24px;">
+        <div class="form-stack">
+          <div class="skeleton" style="width: 180px; height: 22px;"></div>
+          <div class="skeleton" style="width: 100%; height: 120px; border-radius: 10px;"></div>
+          <div class="skeleton" style="width: 100%; height: 64px; border-radius: 10px;"></div>
+        </div>
+      </div>`;
     return;
   }
 
+  const activeBot =
+    state.bots.find((b) => b.id === bindBotId) || state.bots.find((b) => b.enabled) || state.bots[0];
+  const appHome = activeBot?.consoleUrls?.appHome || 'https://open.feishu.cn/app';
+
   const tabBody =
-    currentTab === 'bots'
-      ? renderBotsTab(state)
-      : currentTab === 'bindings'
-        ? renderBindingsTab(state)
+    currentTab === 'bindings'
+      ? renderBindingsTab(state)
+      : currentTab === 'bots'
+        ? renderBotsTab(state)
         : currentTab === 'permissions'
           ? renderPermissionsTab(state)
           : renderQueueTab(state);
 
   root.innerHTML = `
     <div class="shell">
-      <header class="topbar">
-        <div class="brand">
-          <h1>agy-feishu</h1>
-          <span class="badge ${state.daemonOnline ? 'badge-success' : 'badge-danger'}">
-            Sidecar ${state.daemonOnline ? '运行中' : '未连接'}
-          </span>
+      <header class="header">
+        <div class="header-top">
+          <div class="brand">
+            <span class="brand-mark">${ICONS.brand}</span>
+            <span class="brand-name">agy-feishu</span>
+            <span class="status-pill">
+              <span class="dot ${state.daemonOnline ? 'dot-online' : 'dot-offline'}"></span>
+              ${state.daemonOnline ? '服务运行中' : '服务离线'}
+            </span>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-sm btn-ghost" data-action="open-url" data-url="${esc(appHome)}" title="打开飞书应用管理后台首页">
+              ${ICONS.external} 飞书应用后台
+            </button>
+            <button class="btn btn-sm btn-ghost" data-action="refresh" title="刷新状态">
+              ${ICONS.refresh}
+            </button>
+          </div>
         </div>
-        <button class="btn" data-action="refresh">刷新状态</button>
+
+        <nav class="tabs" role="tablist">
+          <button class="tab ${currentTab === 'bindings' ? 'active' : ''}" data-tab="bindings" role="tab">
+            ${ICONS.link} 会话绑定 <span class="tab-count">${state.bindings.length}</span>
+          </button>
+          <button class="tab ${currentTab === 'bots' ? 'active' : ''}" data-tab="bots" role="tab">
+            ${ICONS.bot} 机器人 <span class="tab-count">${state.bots.length}</span>
+          </button>
+          <button class="tab ${currentTab === 'permissions' ? 'active' : ''}" data-tab="permissions" role="tab">
+            ${ICONS.shield} 权限 <span class="tab-count">${state.permissions.length}</span>
+          </button>
+          <button class="tab ${currentTab === 'queue' ? 'active' : ''}" data-tab="queue" role="tab">
+            ${ICONS.activity} 队列 <span class="tab-count">${state.activeTurns.length + state.pendingQueue.length}</span>
+          </button>
+        </nav>
       </header>
 
-      ${renderQuickBar(state)}
       ${toastMsg ? `<div class="toast toast-${toastKind}">${esc(toastMsg)}</div>` : ''}
 
-      <nav class="tabs">
-        <button class="tab ${currentTab === 'bots' ? 'active' : ''}" data-tab="bots">🤖 机器人 (${state.bots.length})</button>
-        <button class="tab ${currentTab === 'bindings' ? 'active' : ''}" data-tab="bindings">🔗 会话绑定 (${state.bindings.length})</button>
-        <button class="tab ${currentTab === 'permissions' ? 'active' : ''}" data-tab="permissions">🛡️ 权限 (${state.permissions.length})</button>
-        <button class="tab ${currentTab === 'queue' ? 'active' : ''}" data-tab="queue">⚡ 队列 (${state.activeTurns.length}/${state.pendingQueue.length})</button>
-      </nav>
-
-      <main class="content">${tabBody}</main>
+      <main class="main">${tabBody}</main>
     </div>
   `;
 
@@ -1080,11 +1179,6 @@ function bindDomEvents(): void {
             }
           }
         }
-      } else if (action === 'jump-bindings' && state) {
-        currentTab = 'bindings';
-        ensureBindingDefaults(state);
-        render();
-        if (bindBotId) void loadFeishuChats(bindBotId);
       } else if (action === 'go-create-bot') {
         currentTab = 'bots';
         showBotWizard = true;
@@ -1094,6 +1188,9 @@ function bindDomEvents(): void {
         void loadFeishuChats(bindBotId, true);
       } else if (action === 'toggle-create-group') {
         showCreateGroupBox = !showCreateGroupBox;
+        render();
+      } else if (action === 'toggle-add-perm') {
+        showAddPermForm = !showAddPermForm;
         render();
       } else if (action === 'pick-chat') {
         bindChatId = btn.dataset.chatid || '';
@@ -1112,8 +1209,6 @@ function bindDomEvents(): void {
         if (bindBotId && bindChatId) {
           void loadFeishuThreads(bindBotId, bindChatId);
         }
-      } else if (action === 'refresh-threads' && bindBotId && bindChatId) {
-        void loadFeishuThreads(bindBotId, bindChatId, true);
       } else if (action === 'pick-thread') {
         bindThreadId = btn.dataset.threadid || '';
         render();
@@ -1130,7 +1225,7 @@ function bindDomEvents(): void {
         });
         if (next) {
           state = next;
-          showToast(`🎉 已绑定到「${chatObj?.name || bindChatId}」`, 'success');
+          showToast(`已绑定到「${chatObj?.name || bindChatId}」`, 'success');
         }
       } else if (action === 'open-bot-wizard') {
         editingBotId = null;
@@ -1158,7 +1253,7 @@ function bindDomEvents(): void {
         try {
           await app.openLink({ url: qrSession.verificationUriComplete });
         } catch {
-          showToast('请直接用手机飞书扫码，或点击「复制链接」在浏览器打开', 'info');
+          showToast('请直接用手机飞书扫码，或复制链接打开', 'info');
         }
       } else if (action === 'copy-qr-link' && qrSession) {
         try {
@@ -1174,9 +1269,9 @@ function bindDomEvents(): void {
       } else if (action === 'copy-perms-json' && state) {
         try {
           await navigator.clipboard.writeText(state.setupGuide.permissionsJson);
-          showToast('已复制飞书批量权限 JSON', 'success');
+          showToast('已复制权限 JSON', 'success');
         } catch {
-          showToast('请手动选中上方代码块复制', 'info');
+          showToast('请手动复制代码块', 'info');
         }
       } else if (action === 'test-bot') {
         const res = await callTool<{ ok: boolean; botName?: string; botOpenId?: string; error?: string }>(
@@ -1185,9 +1280,7 @@ function bindDomEvents(): void {
         );
         if (res) {
           showToast(
-            res.ok
-              ? `连接成功：${res.botName || 'Bot'} (${res.botOpenId || ''})`
-              : `连接失败：${res.error}`,
+            res.ok ? `连接正常：${res.botName || 'Bot'}` : `连接失败：${res.error}`,
             res.ok ? 'success' : 'error',
           );
           if (res.ok) await refresh();
@@ -1196,7 +1289,7 @@ function bindDomEvents(): void {
         const form = document.getElementById('bot-form') as HTMLFormElement | null;
         if (!form) return;
         const fd = new FormData(form);
-        const res = await callTool<{ ok: boolean; botName?: string; botOpenId?: string; error?: string }>(
+        const res = await callTool<{ ok: boolean; botName?: string; error?: string }>(
           'app_test_bot',
           {
             botId: String(fd.get('id') || '') || undefined,
@@ -1207,9 +1300,7 @@ function bindDomEvents(): void {
         );
         if (res) {
           showToast(
-            res.ok
-              ? `凭据有效：${res.botName || 'Bot'} (${res.botOpenId || ''})`
-              : `验证失败：${res.error}`,
+            res.ok ? `凭据有效：${res.botName || 'Bot'}` : `验证失败：${res.error}`,
             res.ok ? 'success' : 'error',
           );
         }
@@ -1296,7 +1387,7 @@ function bindDomEvents(): void {
         });
         if (next) {
           state = next;
-          showToast('已触发终止并清空队列', 'info');
+          showToast('已触发终止并清空', 'info');
         }
       }
     };
@@ -1373,9 +1464,9 @@ function bindDomEvents(): void {
         bindChatId = res.chat.chatId;
         bindScope = 'chat';
         showCreateGroupBox = false;
-        showToast(`✅ 已创建飞书群「${res.chat.name}」并自动选中`, 'success');
+        showToast(`已创建飞书群「${res.chat.name}」并自动选中`, 'success');
       } else {
-        showToast(`创建群失败：${res?.error || '请确认机器人具备建群权限，或手动在飞书建群拉入机器人后刷新'}`, 'error');
+        showToast(res?.error || '创建群失败', 'error');
         render();
       }
     };
@@ -1405,7 +1496,7 @@ function bindDomEvents(): void {
       if (res?.sessionId) {
         qrSession = {
           ...res,
-          statusText: '📱 请使用手机飞书扫描左侧二维码并点击确认…',
+          statusText: '请使用手机飞书扫描左侧二维码并确认',
         };
         render();
         scheduleQrPoll(res.interval * 1000);
@@ -1474,30 +1565,33 @@ function bindDomEvents(): void {
       });
       if (next) {
         state = next;
+        showAddPermForm = false;
         showToast('成员权限已保存', 'success');
       }
     };
   }
 }
 
+function applyInitialTab(s: DashboardState): void {
+  ensureBindingDefaults(s);
+  if (s.initialTab && ['bots', 'bindings', 'permissions', 'queue'].includes(s.initialTab)) {
+    currentTab = s.initialTab as typeof currentTab;
+  } else if (s.bots.length === 0) {
+    currentTab = 'bots';
+  } else {
+    currentTab = 'bindings';
+  }
+  if (s.startQrCreate) {
+    currentTab = 'bots';
+    showBotWizard = true;
+    wizardMode = 'qr';
+  }
+}
+
 app.ontoolresult = (result) => {
   if (result.structuredContent) {
     state = result.structuredContent as unknown as DashboardState;
-    ensureBindingDefaults(state);
-    if (
-      state.initialTab &&
-      ['bots', 'bindings', 'permissions', 'queue'].includes(state.initialTab)
-    ) {
-      currentTab = state.initialTab as typeof currentTab;
-    } else if (isInConversationPane && state.bots.length > 0) {
-      // When opened from inside an Antigravity conversation side pane, jump straight to Binding!
-      currentTab = 'bindings';
-    }
-    if (state.startQrCreate) {
-      currentTab = 'bots';
-      showBotWizard = true;
-      wizardMode = 'qr';
-    }
+    applyInitialTab(state);
     render();
     if (currentTab === 'bindings' && bindBotId) {
       void loadFeishuChats(bindBotId);
@@ -1522,11 +1616,10 @@ async function boot(): Promise<void> {
     await refresh();
     const loaded = state as DashboardState | null;
     if (loaded) {
-      ensureBindingDefaults(loaded);
-      if (isInConversationPane && loaded.bots.length > 0) {
-        currentTab = 'bindings';
-        render();
-        if (bindBotId) void loadFeishuChats(bindBotId);
+      applyInitialTab(loaded);
+      render();
+      if (currentTab === 'bindings' && bindBotId) {
+        void loadFeishuChats(bindBotId);
       }
     }
   } else if (isInConversationPane && state.bots.length > 0 && !state.initialTab) {
