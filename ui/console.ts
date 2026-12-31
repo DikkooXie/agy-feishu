@@ -6,10 +6,7 @@ import {
 
 interface FeishuConsoleUrls {
   home: string;
-  baseInfo: string;
-  permissions: string;
-  events: string;
-  versions: string;
+  appHome: string;
 }
 
 interface BotItem {
@@ -364,14 +361,9 @@ function renderBotsTab(s: DashboardState): string {
               </div>
               <div class="meta">App Secret: <code>${esc(b.maskedSecret)}</code></div>
               ${b.lastError ? `<div class="error-text">最近错误：${esc(b.lastError)}</div>` : ''}
-              <div class="actions" style="margin-top: 8px;">
-                <button class="btn btn-sm" data-action="open-url" data-url="${esc(b.consoleUrls.permissions)}">🔑 改权限</button>
-                <button class="btn btn-sm" data-action="open-url" data-url="${esc(b.consoleUrls.events)}">📡 事件与回调</button>
-                <button class="btn btn-sm" data-action="open-url" data-url="${esc(b.consoleUrls.versions)}">🚀 发布版本</button>
-                <button class="btn btn-sm" data-action="open-url" data-url="${esc(b.consoleUrls.baseInfo)}">🌐 开放平台总览</button>
-              </div>
             </div>
             <div class="actions">
+              <button class="btn" data-action="open-url" data-url="${esc(b.consoleUrls.appHome)}">🌐 应用后台</button>
               <button class="btn" data-action="test-bot" data-id="${esc(b.id)}">测试连接</button>
               <button class="btn" data-action="toggle-bot" data-id="${esc(b.id)}">${b.enabled ? '停用' : '启用'}</button>
               <button class="btn" data-action="edit-bot" data-id="${esc(b.id)}">编辑</button>
@@ -994,23 +986,14 @@ function renderQueueTab(s: DashboardState): string {
 
 function renderQuickBar(s: DashboardState): string {
   const activeBot = s.bots.find((b) => b.id === bindBotId) || s.bots.find((b) => b.enabled) || s.bots[0];
-  const urls = activeBot?.consoleUrls || {
-    home: 'https://open.feishu.cn/app',
-    baseInfo: 'https://open.feishu.cn/app',
-    permissions: 'https://open.feishu.cn/app',
-    events: 'https://open.feishu.cn/app',
-    versions: 'https://open.feishu.cn/app',
-  };
+  const appHome = activeBot?.consoleUrls?.appHome || 'https://open.feishu.cn/app';
 
   return `
     <div class="quickbar">
-      <span class="quickbar-label">⚡ 飞书快捷入口${activeBot ? `（${esc(activeBot.name)}）` : ''}</span>
+      <span class="quickbar-label">⚡ 快捷入口${activeBot ? `（${esc(activeBot.name)}）` : ''}</span>
       <div class="actions">
         <button class="btn btn-sm" data-action="jump-bindings">📌 绑定会话</button>
-        <button class="btn btn-sm" data-action="open-url" data-url="${esc(urls.permissions)}">🔑 权限管理</button>
-        <button class="btn btn-sm" data-action="open-url" data-url="${esc(urls.events)}">📡 事件回调</button>
-        <button class="btn btn-sm" data-action="open-url" data-url="${esc(urls.versions)}">🚀 版本发布</button>
-        <button class="btn btn-sm" data-action="open-url" data-url="${esc(urls.baseInfo)}">🌐 开放平台</button>
+        <button class="btn btn-sm" data-action="open-url" data-url="${esc(appHome)}">🌐 飞书应用后台</button>
       </div>
     </div>
   `;

@@ -2,7 +2,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import util from 'node:util';
 import * as lark from '@larksuiteoapi/node-sdk';
+
+// CRITICAL for MCP Stdio servers: redirect ALL console output to stderr so no third-party
+// SDK logger (such as @larksuiteoapi/node-sdk) can ever write non-JSON-RPC bytes to stdout.
+const writeStderr = (...args: unknown[]) => {
+  process.stderr.write(`${util.format(...args)}\n`);
+};
+console.log = writeStderr;
+console.info = writeStderr;
+console.warn = writeStderr;
+console.debug = writeStderr;
+console.error = writeStderr;
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -66,6 +78,13 @@ async function testFeishuCredentials(input: {
       appSecret: input.appSecret,
       domain: input.domain === 'lark' ? lark.Domain.Lark : lark.Domain.Feishu,
       loggerLevel: lark.LoggerLevel.error,
+      logger: {
+        error: writeStderr,
+        warn: writeStderr,
+        info: () => undefined,
+        debug: () => undefined,
+        trace: () => undefined,
+      },
     });
     const resp = (await client.request({
       method: 'GET',

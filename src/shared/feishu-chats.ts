@@ -16,13 +16,37 @@ export interface FeishuThreadSummary {
   createTime: string;
 }
 
+const stderrLogger = {
+  error: (...args: unknown[]) => console.error('[lark-sdk]', ...args),
+  warn: (...args: unknown[]) => console.error('[lark-sdk]', ...args),
+  info: () => undefined,
+  debug: () => undefined,
+  trace: () => undefined,
+};
+
 function makeClient(appId: string, appSecret: string, domain: FeishuBrand): lark.Client {
   return new lark.Client({
     appId,
     appSecret,
     domain: domain === 'lark' ? lark.Domain.Lark : lark.Domain.Feishu,
     loggerLevel: lark.LoggerLevel.error,
+    logger: stderrLogger,
   });
+}
+
+function formatLarkError(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const e = err as {
+      response?: { data?: { code?: number; msg?: string } };
+      message?: string;
+    };
+    const data = e.response?.data;
+    if (data?.msg) {
+      return data.code ? `${data.msg} (code: ${data.code})` : data.msg;
+    }
+    if (e.message) return e.message;
+  }
+  return String(err);
 }
 
 export async function listBotFeishuChats(input: {
@@ -65,7 +89,7 @@ export async function listBotFeishuChats(input: {
     return {
       ok: false,
       chats: [],
-      error: err instanceof Error ? err.message : String(err),
+      error: formatLarkError(err),
     };
   }
 }
@@ -121,10 +145,14 @@ export async function listChatFeishuThreads(input: {
 
     return { ok: true, threads };
   } catch (err) {
+    const msg = formatLarkError(err);
+    const friendly = /99991672|permission|scope|im:message/i.test(msg)
+      ? `机器人暂未开通读取群历史消息权限（im:message.group_msg:readonly），可点击顶部「飞书应用后台」补开权限，或直接选择「绑定整个群」。`
+      : msg;
     return {
       ok: false,
       threads: [],
-      error: err instanceof Error ? err.message : String(err),
+      error: friendly,
     };
   }
 }
@@ -169,9 +197,13 @@ export async function createFeishuCollabChat(input: {
       },
     };
   } catch (err) {
+    const msg = formatLarkError(err);
+    const friendly = /99991672|permission|scope|im:chat/i.test(msg)
+      ? `机器人暂未开通建群权限（im:chat:create），请在飞书里手动把机器人拉进群后点「刷新群列表」，或在「飞书应用后台」补开建群权限。`
+      : msg;
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: friendly,
     };
   }
 }

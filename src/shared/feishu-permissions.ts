@@ -40,10 +40,7 @@ export const FEISHU_SETUP_STEPS = [
 
 export interface FeishuConsoleUrls {
   home: string;
-  baseInfo: string;
-  permissions: string;
-  events: string;
-  versions: string;
+  appHome: string;
 }
 
 export function getFeishuConsoleUrls(
@@ -53,20 +50,10 @@ export function getFeishuConsoleUrls(
   const host = domain === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn';
   const home = `${host}/app`;
   if (!appId) {
-    return {
-      home,
-      baseInfo: home,
-      permissions: home,
-      events: home,
-      versions: home,
-    };
+    return { home, appHome: home };
   }
-  const base = `${host}/app/${encodeURIComponent(appId)}`;
   return {
     home,
-    baseInfo: `${base}/baseinfo`,
-    permissions: `${base}/auth`,
-    events: `${base}/event`,
-    versions: `${base}/version`,
+    appHome: `${host}/app/${encodeURIComponent(appId)}`,
   };
 }
