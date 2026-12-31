@@ -1,0 +1,703 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as lark from '@larksuiteoapi/node-sdk';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { AntigravityClient } from '../daemon/agentapi.js';
+import { canGrantOrRevokeInChat, resolveEffectiveRole } from '../daemon/rbac.js';
+import { AgyFeishuDB } from '../shared/db.js';
+import {
+  FEISHU_EVENTS_REQUIRED,
+  FEISHU_PERMISSIONS_IMPORT_JSON,
+  FEISHU_SETUP_STEPS,
+} from '../shared/feishu-permissions.js';
+import { callDaemonIpc, isDaemonReachable } from '../shared/ipc.js';
+import {
+  deleteSecret,
+  getSecretsBackendInfo,
+  loadSecret,
+  maskSecret,
+  saveSecret,
+} from '../shared/keychain.js';
+import type { LocalConversationSummary, Role, ScopeType } from '../shared/types.js';
+
+const APP_URI = 'ui://agy-feishu/console.html';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function resolveConsoleHtml(): string {
+  const candidates = [
+    process.env.AGY_FEISHU_UI_HTML,
+    path.resolve(__dirname, '../ui/console.html'),
+    path.resolve(__dirname, '../../dist/ui/console.html'),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return fs.readFileSync(p, 'utf8');
+    }
+  }
+  return `<!doctype html><html><body><h3>agy-feishu console UI bundle not found. Run <code>pnpm run build</code>.</h3></body></html>`;
+}
+
+async function testFeishuCredentials(input: {
+  appId: string;
+  appSecret: string;
+  domain: 'feishu' | 'lark';
+}): Promise<{ ok: boolean; botOpenId?: string; botName?: string; error?: string }> {
+  try {
+    const client = new lark.Client({
+      appId: input.appId,
+      appSecret: input.appSecret,
+      domain: input.domain === 'lark' ? lark.Domain.Lark : lark.Domain.Feishu,
+      loggerLevel: lark.LoggerLevel.error,
+    });
+    const resp = (await client.request({
+      method: 'GET',
+      url: '/open-apis/bot/v3/info',
+    })) as {
+      code?: number;
+      msg?: string;
+      bot?: { open_id?: string; app_name?: string };
+    };
+    if (resp?.code && resp.code !== 0) {
+      return { ok: false, error: resp.msg || `Feishu error code ${resp.code}` };
+    }
+    return {
+      ok: true,
+      botOpenId: resp?.bot?.open_id,
+      botName: resp?.bot?.app_name,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function buildDashboardSnapshot(db: AgyFeishuDB, agy: AntigravityClient) {
+  const daemonOnline = await isDaemonReachable();
+  let recentUsers: unknown[] = [];
+  let conversations: LocalConversationSummary[] = [];
+
+  if (daemonOnline) {
+    try {
+      const status = await callDaemonIpc<{ recentUsers?: unknown[] }>('daemon.status');
+      recentUsers = status?.recentUsers || [];
+    } catch {
+      // ignore
+    }
+    try {
+      conversations = await callDaemonIpc<LocalConversationSummary[]>('conversations.list', {
+        pageSize: 40,
+      });
+    } catch {
+      conversations = await agy.listLocalConversations(40);
+    }
+  } else {
+    conversations = await agy.listLocalConversations(40);
+  }
+
+  const bots = db.listBots().map((b) => ({
+    ...b,
+    hasSecret: Boolean(loadSecret(b.secretKey)),
+    maskedSecret: maskSecret(loadSecret(b.secretKey)),
+  }));
+
+  return {
+    daemonOnline,
+    secretsBackend: getSecretsBackendInfo(),
+    bots,
+    bindings: db.listBindings(),
+    permissions: db.listPermissions(),
+    activeTurns: db.listActiveTurns(),
+    pendingQueue: db.listPendingQueue(),
+    recentUsers,
+    conversations,
+    setupGuide: {
+      steps: FEISHU_SETUP_STEPS,
+      events: FEISHU_EVENTS_REQUIRED,
+      permissionsJson: JSON.stringify(FEISHU_PERMISSIONS_IMPORT_JSON, null, 2),
+    },
+  };
+}
+
+async function main(): Promise<void> {
+  const db = new AgyFeishuDB();
+  const agy = new AntigravityClient();
+
+  const server = new McpServer({
+    name: 'agy-feishu',
+    version: '0.1.0',
+  });
+
+  // ---- 1. UI Resource ----
+  server.registerResource(
+    'agy-feishu-console',
+    APP_URI,
+    {
+      title: 'agy-feishu Management Console',
+      description: 'Manage Feishu bots, session bindings, RBAC permissions, and live queues.',
+      mimeType: 'text/html;profile=mcp-app',
+      _meta: {
+        ui: { prefersBorder: false },
+      },
+    },
+    async () => ({
+      contents: [
+        {
+          uri: APP_URI,
+          mimeType: 'text/html;profile=mcp-app',
+          text: resolveConsoleHtml(),
+        },
+      ],
+    }),
+  );
+
+  // ---- 2. Entrypoint Tool (Global sidebar + Aux pane) ----
+  server.registerTool(
+    'open_console',
+    {
+      title: 'agy-feishu',
+      description:
+        'Open the agy-feishu management console to configure Feishu bots, conversation bindings, member permissions, and active queues.',
+      inputSchema: {
+        tab: z.enum(['bots', 'bindings', 'permissions', 'queue']).optional(),
+      },
+      _meta: {
+        ui: { resourceUri: APP_URI },
+        'com.google.antigravity/ui': {
+          entrypoints: [
+            { type: 'global', title: 'agy-feishu' },
+            { type: 'aux_pane', title: 'agy-feishu', hideFloatingComposer: true },
+          ],
+        },
+      },
+    },
+    async (args) => {
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Opened agy-feishu console (daemon=${snapshot.daemonOnline ? 'online' : 'offline'}, bots=${snapshot.bots.length}, bindings=${snapshot.bindings.length}).`,
+          },
+        ],
+        structuredContent: {
+          initialTab: args.tab || 'bots',
+          ...snapshot,
+        },
+      };
+    },
+  );
+
+  // ---- 3. App-Only Management Tools (Hidden from LLM) ----
+  const APP_ONLY_META = { ui: { visibility: ['app'] } };
+
+  server.registerTool(
+    'app_get_dashboard',
+    {
+      title: 'Get Dashboard State',
+      description: 'App-only tool returning current agy-feishu configuration and runtime state.',
+      inputSchema: {},
+      _meta: APP_ONLY_META,
+    },
+    async () => {
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: 'ok' }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_save_bot',
+    {
+      title: 'Create or Update Feishu Bot',
+      description: 'App-only tool to create or update a Feishu bot and store its secret securely.',
+      inputSchema: {
+        id: z.string().optional(),
+        name: z.string().min(1),
+        appId: z.string().min(1),
+        appSecret: z.string().optional(),
+        domain: z.enum(['feishu', 'lark']).default('feishu'),
+        defaultModel: z.string().default('flash'),
+        enabled: z.boolean().default(true),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      let bot = args.id ? db.getBot(args.id) : null;
+      if (bot) {
+        bot = db.updateBot(bot.id, {
+          name: args.name.trim(),
+          appId: args.appId.trim(),
+          domain: args.domain,
+          defaultModel: args.defaultModel.trim() || 'flash',
+          enabled: args.enabled,
+        });
+      } else {
+        bot = db.createBot({
+          name: args.name.trim(),
+          appId: args.appId.trim(),
+          domain: args.domain,
+          defaultModel: args.defaultModel.trim() || 'flash',
+          enabled: args.enabled,
+        });
+      }
+
+      if (!bot) {
+        throw new Error('Failed to save bot record');
+      }
+
+      if (args.appSecret && args.appSecret.trim()) {
+        saveSecret(bot.secretKey, args.appSecret.trim());
+      }
+
+      if (await isDaemonReachable()) {
+        await callDaemonIpc('bot.reload', { botId: bot.id }).catch(() => undefined);
+      }
+
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: `Saved bot ${bot.name}` }],
+        structuredContent: { savedBotId: bot.id, ...snapshot },
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_delete_bot',
+    {
+      title: 'Delete Feishu Bot',
+      description: 'App-only tool to delete a bot and its stored secret.',
+      inputSchema: {
+        botId: z.string().min(1),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const bot = db.getBot(args.botId);
+      if (bot) {
+        deleteSecret(bot.secretKey);
+        db.deleteBot(bot.id);
+        if (await isDaemonReachable()) {
+          await callDaemonIpc('bot.sync').catch(() => undefined);
+        }
+      }
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: 'Deleted bot' }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_test_bot',
+    {
+      title: 'Test Feishu Bot Credentials',
+      description: 'App-only tool to test Feishu appId & appSecret connectivity.',
+      inputSchema: {
+        botId: z.string().optional(),
+        appId: z.string().optional(),
+        appSecret: z.string().optional(),
+        domain: z.enum(['feishu', 'lark']).default('feishu'),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      let appId = args.appId?.trim() || '';
+      let appSecret = args.appSecret?.trim() || '';
+      let domain: 'feishu' | 'lark' = args.domain;
+
+      if (args.botId) {
+        const bot = db.getBot(args.botId);
+        if (bot) {
+          appId = appId || bot.appId;
+          appSecret = appSecret || loadSecret(bot.secretKey) || '';
+          domain = bot.domain;
+        }
+      }
+
+      if (!appId || !appSecret) {
+        return {
+          content: [{ type: 'text', text: 'Missing App ID or App Secret' }],
+          structuredContent: { ok: false, error: '请先填写 App ID 和 App Secret' },
+        };
+      }
+
+      const result = await testFeishuCredentials({ appId, appSecret, domain });
+      if (result.ok && args.botId) {
+        db.updateBot(args.botId, {
+          botOpenId: result.botOpenId ?? null,
+          botName: result.botName ?? null,
+        });
+      }
+      return {
+        content: [{ type: 'text', text: result.ok ? 'Connection OK' : result.error || 'Failed' }],
+        structuredContent: result,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_save_binding',
+    {
+      title: 'Save Conversation Binding',
+      description: 'App-only tool to bind a Feishu chat/thread to an Antigravity conversation.',
+      inputSchema: {
+        id: z.string().optional(),
+        botId: z.string().min(1),
+        chatId: z.string().min(1),
+        threadId: z.string().optional(),
+        conversationId: z.string().min(1),
+        title: z.string().optional(),
+        bidirectionalSync: z.boolean().default(true),
+        triggerMode: z.enum(['mention', 'all']).default('mention'),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      if (args.id && db.getBinding(args.id)) {
+        db.updateBinding(args.id, {
+          conversationId: args.conversationId.trim(),
+          title: args.title?.trim() || null,
+          bidirectionalSync: args.bidirectionalSync,
+          triggerMode: args.triggerMode,
+        });
+      } else {
+        db.upsertBinding({
+          botId: args.botId,
+          chatId: args.chatId.trim(),
+          threadId: args.threadId?.trim() || null,
+          conversationId: args.conversationId.trim(),
+          title: args.title?.trim() || null,
+          bidirectionalSync: args.bidirectionalSync,
+          triggerMode: args.triggerMode,
+          createdBy: 'app_console',
+        });
+      }
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: 'Saved binding' }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_delete_binding',
+    {
+      title: 'Delete Conversation Binding',
+      description: 'App-only tool to remove a binding.',
+      inputSchema: { bindingId: z.string().min(1) },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      db.deleteBinding(args.bindingId);
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: 'Deleted binding' }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_save_permission',
+    {
+      title: 'Save Member Permission',
+      description: 'App-only tool to grant or update Owner/Admin/Collaborator permission.',
+      inputSchema: {
+        botId: z.string().min(1),
+        scopeType: z.enum(['global', 'chat', 'binding']).default('global'),
+        scopeId: z.string().default('*'),
+        openId: z.string().min(1),
+        displayName: z.string().optional(),
+        role: z.enum(['owner', 'admin', 'collaborator']),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      db.upsertPermission({
+        botId: args.botId,
+        scopeType: args.scopeType,
+        scopeId: args.scopeType === 'global' ? '*' : args.scopeId.trim() || '*',
+        openId: args.openId.trim(),
+        displayName: args.displayName?.trim() || null,
+        role: args.role,
+        grantedBy: 'app_console',
+      });
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: 'Saved permission' }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_delete_permission',
+    {
+      title: 'Delete Member Permission',
+      description: 'App-only tool to delete a permission entry.',
+      inputSchema: { permissionId: z.string().min(1) },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      db.deletePermissionById(args.permissionId);
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: 'Deleted permission' }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_control_turn',
+    {
+      title: 'Control Active Turn',
+      description: 'App-only tool to interrupt or abort-and-clear an active conversation.',
+      inputSchema: {
+        conversationId: z.string().min(1),
+        mode: z.enum(['interrupt', 'abort_and_clear']),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      if (await isDaemonReachable()) {
+        await callDaemonIpc(
+          args.mode === 'abort_and_clear' ? 'turn.abortAndClear' : 'turn.interrupt',
+          { conversationId: args.conversationId, actorName: 'App Console' },
+        );
+      } else {
+        db.markInterrupt(args.conversationId, args.mode, 'App Console');
+        if (args.mode === 'abort_and_clear') {
+          db.cancelPendingQueue(args.conversationId);
+        }
+      }
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: `Triggered ${args.mode}` }],
+        structuredContent: snapshot,
+      };
+    },
+  );
+
+  // ---- 4. Model-Visible Collaboration Tools ----
+  server.registerTool(
+    'feishu_manage_permission',
+    {
+      title: 'Manage Feishu Member Permission',
+      description:
+        'Grant or revoke collaborator/admin permissions for a mentioned Feishu user when requested in natural language by an authorized Owner or Admin. Caller identity is strictly verified against the active Feishu turn state.',
+      inputSchema: {
+        action: z.enum(['grant', 'revoke']),
+        target_open_id: z.string().min(1).describe('Feishu open_id (ou_xxx) from the [mentions: ...] header'),
+        target_name: z.string().optional().describe('Display name of the mentioned user'),
+        role: z.enum(['admin', 'collaborator']).describe('Role to grant or revoke'),
+        scope: z.enum(['chat', 'global', 'binding']).default('chat'),
+        conversation_id: z.string().optional().describe('Optional override if ANTIGRAVITY_CONVERSATION_ID is unset'),
+      },
+    },
+    async (args) => {
+      const convId = args.conversation_id || process.env.ANTIGRAVITY_CONVERSATION_ID || '';
+      if (!convId) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: 'Cannot determine active conversation ID.' }],
+        };
+      }
+
+      const activeTurn = db.getActiveTurn(convId);
+      if (!activeTurn || activeTurn.source !== 'feishu' || !activeTurn.botId || !activeTurn.initiatorOpenId) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: 'Security check failed: natural-language permission changes are only allowed during an active Feishu-initiated turn. For local management, use the agy-feishu App console.',
+            },
+          ],
+        };
+      }
+
+      const binding = activeTurn.bindingId ? db.getBinding(activeTurn.bindingId) : null;
+      const verifiedRole = resolveEffectiveRole(db, activeTurn.botId, activeTurn.initiatorOpenId, {
+        chatId: binding?.chatId,
+        bindingId: binding?.id,
+      });
+
+      if (!canGrantOrRevokeInChat(verifiedRole, args.role as Role)) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: `Permission denied: caller (${activeTurn.initiatorName || activeTurn.initiatorOpenId}, role=${verifiedRole || 'none'}) is not allowed to ${args.action} role "${args.role}". Owners can manage admin/collaborator; Admins can manage collaborator only.`,
+            },
+          ],
+        };
+      }
+
+      const scopeType: ScopeType = args.scope;
+      const scopeId =
+        scopeType === 'global'
+          ? '*'
+          : scopeType === 'binding'
+            ? binding?.id || '*'
+            : binding?.chatId || '*';
+
+      if (args.action === 'grant') {
+        const saved = db.upsertPermission({
+          botId: activeTurn.botId,
+          scopeType,
+          scopeId,
+          openId: args.target_open_id.trim(),
+          displayName: args.target_name?.trim() || null,
+          role: args.role,
+          grantedBy: activeTurn.initiatorOpenId,
+        });
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `已为 ${saved.displayName || saved.openId} (${saved.openId}) 授予 ${saved.role} 权限（范围：${saved.scopeType}:${saved.scopeId}，操作人：${activeTurn.initiatorName || activeTurn.initiatorOpenId}）。`,
+            },
+          ],
+        };
+      }
+
+      const removed = db.revokePermission({
+        botId: activeTurn.botId,
+        scopeType,
+        scopeId,
+        openId: args.target_open_id.trim(),
+      });
+      return {
+        content: [
+          {
+            type: 'text',
+            text: removed
+              ? `已撤销 ${args.target_name || args.target_open_id} 在 ${scopeType}:${scopeId} 下的权限。`
+              : `未找到 ${args.target_name || args.target_open_id} 在 ${scopeType}:${scopeId} 下的权限记录。`,
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    'feishu_ask_question',
+    {
+      title: 'Ask Multiple-Choice Questions in Feishu',
+      description:
+        'Send an interactive Feishu Q&A card with single/multi-select options to the bound Feishu chat/thread and wait for an authorized user (Owner, Admin, or the turn initiator) to answer.',
+      inputSchema: {
+        questions: z
+          .array(
+            z.object({
+              question: z.string().min(1),
+              options: z.array(z.string().min(1)).min(1),
+              is_multi_select: z.boolean().optional(),
+            }),
+          )
+          .min(1),
+        conversation_id: z.string().optional(),
+        timeout_seconds: z.number().int().min(15).max(600).default(300),
+      },
+    },
+    async (args) => {
+      const convId = args.conversation_id || process.env.ANTIGRAVITY_CONVERSATION_ID || '';
+      if (!convId) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: 'Cannot determine active conversation ID.' }],
+        };
+      }
+
+      const res = await callDaemonIpc<{
+        answered: boolean;
+        answers?: Array<{ question: string; selected: string[]; customText?: string }>;
+        answeredByName?: string;
+        reason?: string;
+      }>(
+        'question.ask',
+        {
+          conversationId: convId,
+          questions: args.questions,
+          timeoutMs: args.timeout_seconds * 1000,
+        },
+        { timeoutMs: (args.timeout_seconds + 15) * 1000 },
+      );
+
+      if (!res.answered || !res.answers) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: `Feishu Q&A did not complete: ${res.reason || 'unknown'}` }],
+        };
+      }
+
+      const lines = res.answers.map((a, idx) => {
+        const vals = [...a.selected, ...(a.customText ? [`Custom: ${a.customText}`] : [])];
+        return `Q${idx + 1}: ${a.question}\nAnswer: ${vals.join(', ')}`;
+      });
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Feishu user ${res.answeredByName || ''} submitted answers:\n\n${lines.join('\n\n')}`,
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    'feishu_send_file',
+    {
+      title: 'Send Local File or Image to Bound Feishu Chat',
+      description: 'Upload a local image or file artifact and send it into the Feishu chat/thread bound to this conversation.',
+      inputSchema: {
+        file_path: z.string().min(1),
+        file_name: z.string().optional(),
+        conversation_id: z.string().optional(),
+      },
+    },
+    async (args) => {
+      const convId = args.conversation_id || process.env.ANTIGRAVITY_CONVERSATION_ID || '';
+      if (!convId) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: 'Cannot determine active conversation ID.' }],
+        };
+      }
+      const res = await callDaemonIpc<{ sentTo: number; kind?: string }>('media.sendFile', {
+        conversationId: convId,
+        filePath: args.file_path,
+        fileName: args.file_name,
+      });
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Uploaded and sent ${res.kind || 'file'} (${args.file_name || path.basename(args.file_path)}) to the bound Feishu chat.`,
+          },
+        ],
+      };
+    },
+  );
+
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  console.error('[agy-feishu-mcp] fatal error:', err);
+  process.exit(1);
+});

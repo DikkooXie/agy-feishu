@@ -1,0 +1,21 @@
+{
+  "name": "agy-feishu",
+  "displayName": "agy-feishu",
+  "description": "Bridge Antigravity App sessions with Feishu/Lark for multi-user collaboration: multi-bot WebSocket management, hybrid chat/thread bindings, RBAC with natural-language @ authorization, streaming cards, queue & interrupt controls, Q&A card sync, and desktop bidirectional sync.",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "DikkooXie",
+    "url": "https://github.com/DikkooXie"
+  },
+  "homepage": "https://github.com/DikkooXie/agy-feishu",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DikkooXie/agy-feishu"
+  },
+  "suggestedPrompts": [
+    "打开 agy-feishu 管理控制台配置飞书机器人和会话绑定",
+    "查看当前绑定到飞书的会话状态与成员权限",
+    "把刚才生成的报告文件发送到当前绑定的飞书群"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "display_name": "agy-feishu daemon",
+  "description": "Background multi-bot Feishu/Lark WebSocket bridge, queue scheduler, streaming card updater, and Q&A card coordinator.",
+  "command": "bash",
+  "args": [
+    "../../bin/run-node.sh",
+    "../../dist/daemon/index.js"
+  ],
+  "restart_policy": "always"
+}

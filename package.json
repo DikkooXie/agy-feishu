@@ -1,0 +1,33 @@
+{
+  "name": "agy-feishu",
+  "version": "0.1.0",
+  "description": "Antigravity plugin to bridge conversations with Feishu/Lark for multi-user collaboration.",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DikkooXie/agy-feishu.git"
+  },
+  "scripts": {
+    "build:backend": "esbuild src/daemon/index.ts src/mcp/index.ts src/hooks/index.ts --bundle --platform=node --target=node22 --format=esm --outdir=dist --packages=external --sourcemap",
+    "build:ui": "node scripts/build-ui.mjs",
+    "build": "pnpm run build:backend && pnpm run build:ui",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "install-plugin": "node scripts/install-plugin.mjs"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.44.0",
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  }
+}
