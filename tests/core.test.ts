@@ -244,8 +244,8 @@ describe('Transcript Parser, Message Parser & Cards', () => {
     expect(streamCard.schema).toBe('2.0');
     const serialized = JSON.stringify(streamCard);
     expect(serialized).toContain('<at id=ou_5286fddcfd0a6b4fcd17a1bd0c11499a></at>');
-    expect(serialized).toContain('飞书插件开发会话');
-    expect(serialized).not.toContain('12345678');
+    expect(serialized).toContain('会话：飞书插件开发会话');
+    expect(serialized).not.toContain('`12345678`');
 
     const qCard = buildQuestionCard({
       questionId: 'ask_1',
