@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,11 @@ import {
   FEISHU_PERMISSIONS_IMPORT_JSON,
   FEISHU_SETUP_STEPS,
 } from '../shared/feishu-permissions.js';
+import {
+  beginFeishuQrRegistration,
+  pollFeishuQrRegistration,
+  type FeishuBrand,
+} from '../shared/feishu-registration.js';
 import { callDaemonIpc, isDaemonReachable } from '../shared/ipc.js';
 import {
   deleteSecret,
@@ -126,6 +132,16 @@ async function buildDashboardSnapshot(db: AgyFeishuDB, agy: AntigravityClient) {
 async function main(): Promise<void> {
   const db = new AgyFeishuDB();
   const agy = new AntigravityClient();
+  const qrSessions = new Map<
+    string,
+    {
+      deviceCode: string;
+      domain: FeishuBrand;
+      customName?: string;
+      defaultModel: string;
+      expiresAt: number;
+    }
+  >();
 
   const server = new McpServer({
     name: 'agy-feishu',
@@ -164,6 +180,7 @@ async function main(): Promise<void> {
         'Open the agy-feishu management console to configure Feishu bots, conversation bindings, member permissions, and active queues.',
       inputSchema: {
         tab: z.enum(['bots', 'bindings', 'permissions', 'queue']).optional(),
+        startQrCreate: z.boolean().optional(),
       },
       _meta: {
         ui: { resourceUri: APP_URI },
@@ -186,6 +203,7 @@ async function main(): Promise<void> {
         ],
         structuredContent: {
           initialTab: args.tab || 'bots',
+          startQrCreate: Boolean(args.startQrCreate),
           ...snapshot,
         },
       };
@@ -208,6 +226,154 @@ async function main(): Promise<void> {
       return {
         content: [{ type: 'text', text: 'ok' }],
         structuredContent: snapshot,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_qr_register_begin',
+    {
+      title: 'Start Feishu One-Click QR Bot Registration',
+      description:
+        'App-only tool to initiate official Feishu/Lark QR code app creation without manually visiting the developer console.',
+      inputSchema: {
+        domain: z.enum(['feishu', 'lark']).default('feishu'),
+        name: z.string().optional(),
+        defaultModel: z.string().default('flash'),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const reg = await beginFeishuQrRegistration(args.domain);
+      const sessionId = `qr_${crypto.randomBytes(8).toString('hex')}`;
+      qrSessions.set(sessionId, {
+        deviceCode: reg.deviceCode,
+        domain: reg.domain,
+        customName: args.name?.trim() || undefined,
+        defaultModel: args.defaultModel.trim() || 'flash',
+        expiresAt: Date.now() + reg.expiresIn * 1000,
+      });
+
+      // Prune expired sessions
+      const now = Date.now();
+      for (const [k, v] of qrSessions) {
+        if (v.expiresAt < now) qrSessions.delete(k);
+      }
+
+      return {
+        content: [{ type: 'text', text: 'QR registration session started' }],
+        structuredContent: {
+          sessionId,
+          userCode: reg.userCode,
+          verificationUriComplete: reg.verificationUriComplete,
+          qrSvg: reg.qrSvg,
+          interval: reg.interval,
+          expiresIn: reg.expiresIn,
+          domain: reg.domain,
+        },
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_qr_register_poll',
+    {
+      title: 'Poll Feishu One-Click QR Bot Registration',
+      description:
+        'App-only tool to poll Feishu QR registration status; automatically saves credentials to Keychain, sets scanner as Owner, and hot-starts the bot.',
+      inputSchema: {
+        sessionId: z.string().min(1),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const session = qrSessions.get(args.sessionId);
+      if (!session) {
+        return {
+          content: [{ type: 'text', text: 'Session expired' }],
+          structuredContent: { status: 'expired', error: '会话不存在或已过期，请重新生成二维码。' },
+        };
+      }
+
+      const poll = await pollFeishuQrRegistration(session.deviceCode, session.domain);
+      if (poll.status !== 'completed') {
+        if (poll.status === 'expired' || poll.status === 'denied') {
+          qrSessions.delete(args.sessionId);
+        }
+        return {
+          content: [{ type: 'text', text: poll.status }],
+          structuredContent: { status: poll.status, error: poll.error },
+        };
+      }
+
+      qrSessions.delete(args.sessionId);
+      const finalDomain = poll.tenantBrand || session.domain;
+      const appId = poll.clientId!;
+      const appSecret = poll.clientSecret!;
+
+      const info = await testFeishuCredentials({ appId, appSecret, domain: finalDomain });
+      const displayName = session.customName || info.botName || `飞书机器人 ${appId.slice(-6)}`;
+
+      let bot = db.getBotByAppId(appId);
+      if (bot) {
+        bot = db.updateBot(bot.id, {
+          name: displayName,
+          domain: finalDomain,
+          botOpenId: info.botOpenId ?? bot.botOpenId,
+          botName: info.botName ?? bot.botName,
+          defaultModel: session.defaultModel,
+          enabled: true,
+        });
+      } else {
+        bot = db.createBot({
+          name: displayName,
+          appId,
+          domain: finalDomain,
+          defaultModel: session.defaultModel,
+          enabled: true,
+        });
+        if (bot && (info.botOpenId || info.botName)) {
+          bot = db.updateBot(bot.id, {
+            botOpenId: info.botOpenId ?? null,
+            botName: info.botName ?? null,
+          });
+        }
+      }
+
+      if (!bot) {
+        throw new Error('Failed to create bot record from QR registration');
+      }
+
+      saveSecret(bot.secretKey, appSecret);
+
+      // Automatically set the scanner as Owner so zero manual open_id copy-paste is needed!
+      let autoOwnerOpenId: string | null = null;
+      if (poll.userOpenId) {
+        db.upsertPermission({
+          botId: bot.id,
+          scopeType: 'global',
+          scopeId: '*',
+          openId: poll.userOpenId,
+          displayName: 'Owner (扫码创建者)',
+          role: 'owner',
+          grantedBy: 'qr_registration',
+        });
+        autoOwnerOpenId = poll.userOpenId;
+      }
+
+      if (await isDaemonReachable()) {
+        await callDaemonIpc('bot.reload', { botId: bot.id }).catch(() => undefined);
+      }
+
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      return {
+        content: [{ type: 'text', text: `Created bot ${bot.name}` }],
+        structuredContent: {
+          status: 'completed',
+          createdBotName: bot.name,
+          autoOwnerOpenId,
+          dashboard: snapshot,
+        },
       };
     },
   );

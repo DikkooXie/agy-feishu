@@ -12,6 +12,10 @@ import {
 } from '../src/daemon/rbac.js';
 import { extractLatestTurn } from '../src/daemon/transcript.js';
 import { AgyFeishuDB } from '../src/shared/db.js';
+import {
+  beginFeishuQrRegistration,
+  pollFeishuQrRegistration,
+} from '../src/shared/feishu-registration.js';
 import { IpcServer, callDaemonIpc } from '../src/shared/ipc.js';
 
 let tmpDir = '';
@@ -294,5 +298,51 @@ describe('IPC Server & Hook Cooperative Interrupt', () => {
     } finally {
       await server.stop();
     }
+  });
+});
+
+describe('Feishu One-Click QR Registration', () => {
+  it('generates inline SVG QR code on begin and parses pending/completed poll states', async () => {
+    const mockFetch: typeof fetch = (async (_url, init) => {
+      const body = String(init?.body || '');
+      if (body.includes('action=begin')) {
+        return new Response(
+          JSON.stringify({
+            device_code: 'dev_123',
+            user_code: 'ABCD-1234',
+            verification_uri: 'https://open.feishu.cn/page/launcher',
+            verification_uri_complete: 'https://open.feishu.cn/page/launcher?user_code=ABCD-1234',
+            expires_in: 600,
+            interval: 5,
+          }),
+          { status: 200 },
+        );
+      }
+      if (body.includes('device_code=dev_pending')) {
+        return new Response(JSON.stringify({ error: 'authorization_pending' }), { status: 400 });
+      }
+      return new Response(
+        JSON.stringify({
+          client_id: 'cli_auto_999',
+          client_secret: 'sec_auto_999',
+          user_info: { open_id: 'ou_creator_1', tenant_brand: 'feishu' },
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    const begin = await beginFeishuQrRegistration('feishu', mockFetch);
+    expect(begin.deviceCode).toBe('dev_123');
+    expect(begin.userCode).toBe('ABCD-1234');
+    expect(begin.qrSvg).toContain('<svg');
+
+    const pending = await pollFeishuQrRegistration('dev_pending', 'feishu', mockFetch);
+    expect(pending.status).toBe('pending');
+
+    const done = await pollFeishuQrRegistration('dev_123', 'feishu', mockFetch);
+    expect(done.status).toBe('completed');
+    expect(done.clientId).toBe('cli_auto_999');
+    expect(done.clientSecret).toBe('sec_auto_999');
+    expect(done.userOpenId).toBe('ou_creator_1');
   });
 });

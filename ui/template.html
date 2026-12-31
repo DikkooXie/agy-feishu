@@ -124,6 +124,21 @@
     }
     .recent-list { display: flex; flex-direction: column; gap: 8px; }
     .recent-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .mode-switch { display: flex; gap: 6px; margin-bottom: 12px; }
+    .qr-box { padding: 4px 0; }
+    .qr-stage {
+      display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+      padding: 14px; border-radius: 8px;
+      background: var(--color-background-secondary, #f6f8fa);
+      border: 1px solid var(--color-border-primary, #d0d7de);
+    }
+    .qr-svg-wrap {
+      background: #ffffff; padding: 8px; border-radius: 8px;
+      border: 1px solid #e5e7eb; line-height: 0;
+    }
+    .qr-svg-wrap svg { width: 200px; height: 200px; display: block; }
+    .qr-info { flex: 1; min-width: 220px; }
+    .qr-status { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
     .loading { padding: 32px; text-align: center; color: var(--color-text-secondary, #57606a); }
   </style>
 </head>

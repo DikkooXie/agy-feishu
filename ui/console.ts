@@ -75,6 +75,7 @@ interface ConversationSummary {
 
 interface DashboardState {
   initialTab?: string;
+  startQrCreate?: boolean;
   daemonOnline: boolean;
   secretsBackend: string;
   bots: BotItem[];
@@ -91,12 +92,83 @@ interface DashboardState {
   };
 }
 
+interface QrWizardSession {
+  sessionId: string;
+  userCode: string;
+  verificationUriComplete: string;
+  qrSvg: string;
+  interval: number;
+  domain: 'feishu' | 'lark';
+  statusText: string;
+}
+
 let state: DashboardState | null = null;
 let currentTab: 'bots' | 'bindings' | 'permissions' | 'queue' = 'bots';
 let editingBotId: string | null = null;
 let showBotWizard = false;
+let wizardMode: 'qr' | 'manual' = 'qr';
+let qrSession: QrWizardSession | null = null;
+let qrPollTimer: number | null = null;
+let qrLoading = false;
 let toastMsg = '';
 let toastKind: 'info' | 'success' | 'error' = 'info';
+
+function stopQrPolling(): void {
+  if (qrPollTimer !== null) {
+    window.clearTimeout(qrPollTimer);
+    qrPollTimer = null;
+  }
+}
+
+function scheduleQrPoll(delayMs: number): void {
+  stopQrPolling();
+  if (!qrSession) return;
+  const activeSessionId = qrSession.sessionId;
+  qrPollTimer = window.setTimeout(async () => {
+    if (!qrSession || qrSession.sessionId !== activeSessionId) return;
+    const res = await callTool<{
+      status: string;
+      error?: string;
+      createdBotName?: string;
+      autoOwnerOpenId?: string | null;
+      dashboard?: DashboardState;
+    }>('app_qr_register_poll', { sessionId: activeSessionId });
+
+    if (!qrSession || qrSession.sessionId !== activeSessionId) return;
+    if (!res) {
+      scheduleQrPoll(5000);
+      return;
+    }
+
+    if (res.status === 'completed') {
+      stopQrPolling();
+      qrSession = null;
+      showBotWizard = false;
+      if (res.dashboard) state = res.dashboard;
+      const ownerNote = res.autoOwnerOpenId ? '，已自动将你设为 Owner' : '';
+      showToast(`🎉 机器人「${res.createdBotName || '新机器人'}」创建并上线成功${ownerNote}！`, 'success');
+      return;
+    }
+
+    if (res.status === 'pending') {
+      qrSession.statusText = '⏳ 等待手机飞书扫码确认中…';
+      render();
+      scheduleQrPoll(qrSession.interval * 1000);
+      return;
+    }
+
+    if (res.status === 'slow_down') {
+      qrSession.interval = Math.min(15, qrSession.interval + 3);
+      scheduleQrPoll(qrSession.interval * 1000);
+      return;
+    }
+
+    // expired / denied / error
+    stopQrPolling();
+    qrSession.statusText = `⚠️ ${res.error || '创建未完成，请重新生成二维码。'}`;
+    render();
+  }, delayMs);
+}
 
 const app = new App({ name: 'agy-feishu', version: '0.1.0' }, {});
 
@@ -190,6 +262,117 @@ function renderBotsTab(s: DashboardState): string {
           )
           .join('');
 
+  const qrPaneHtml = `
+    <div class="qr-box">
+      <p class="sub" style="margin-bottom: 10px;">
+        无需手动登录飞书开放平台填权限——点击下方按钮生成二维码，用<strong>手机飞书扫一扫确认</strong>，即可自动创建机器人、下发凭据并自动设你为 <strong>Owner</strong>。
+      </p>
+      ${
+        qrSession
+          ? `
+        <div class="qr-stage">
+          <div class="qr-svg-wrap">${qrSession.qrSvg}</div>
+          <div class="qr-info">
+            <div class="qr-status">${esc(qrSession.statusText)}</div>
+            <div class="meta">确认码：<code>${esc(qrSession.userCode)}</code></div>
+            <div class="actions" style="margin-top: 10px;">
+              <button type="button" class="btn btn-primary" data-action="open-qr-link">在浏览器中打开</button>
+              <button type="button" class="btn" data-action="copy-qr-link">复制链接</button>
+              <button type="button" class="btn" data-action="reset-qr">重新生成</button>
+            </div>
+          </div>
+        </div>`
+          : `
+        <form id="qr-bot-form" class="grid-form">
+          <div class="grid-2">
+            <label>
+              <span>机器人备注名（可选，留空自动用飞书名）</span>
+              <input name="name" placeholder="例如：研发助手 / 运维助手" />
+            </label>
+            <label>
+              <span>服务区域</span>
+              <select name="domain">
+                <option value="feishu" selected>飞书国内版 (feishu.cn)</option>
+                <option value="lark">Lark 国际版 (larksuite.com)</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            <span>默认模型档位</span>
+            <select name="defaultModel">
+              <option value="flash" selected>flash（推荐，均衡快速）</option>
+              <option value="pro">pro（强推理）</option>
+              <option value="flash_lite">flash_lite（极速轻量）</option>
+            </select>
+          </label>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" ${qrLoading ? 'disabled' : ''}>
+              ${qrLoading ? '正在生成二维码…' : '📱 生成飞书扫码创建二维码'}
+            </button>
+          </div>
+        </form>`
+      }
+    </div>
+  `;
+
+  const manualPaneHtml = `
+    <details class="guide-box">
+      <summary>📘 手动在飞书开放平台配置指引（可选展开，支持一键复制权限 JSON）</summary>
+      <div class="guide-body">
+        ${s.setupGuide.steps.map((st) => `<div>${esc(st)}</div>`).join('')}
+        <div class="copy-header">
+          <span>批量导入权限 JSON</span>
+          <button class="btn btn-sm" data-action="copy-perms-json">复制 JSON</button>
+        </div>
+        <pre class="code-box">${esc(s.setupGuide.permissionsJson)}</pre>
+      </div>
+    </details>
+
+    <form id="bot-form" class="grid-form">
+      <input type="hidden" name="id" value="${esc(editingBot?.id || '')}" />
+      <label>
+        <span>机器人名称（用于区分用途与权限）</span>
+        <input name="name" required placeholder="例如：研发协作机器人 / 运维值守机器人" value="${esc(editingBot?.name || '')}" />
+      </label>
+      <label>
+        <span>App ID</span>
+        <input name="appId" required placeholder="cli_xxxxxxxxxxxx" value="${esc(editingBot?.appId || '')}" />
+      </label>
+      <label>
+        <span>App Secret（存入 ${esc(s.secretsBackend)}，对大模型完全不可见）</span>
+        <input name="appSecret" type="password" ${editingBot ? '' : 'required'} placeholder="${editingBot ? '留空表示保持原 Secret 不变' : '输入飞书 App Secret'}" />
+      </label>
+      <div class="grid-2">
+        <label>
+          <span>服务区域</span>
+          <select name="domain">
+            <option value="feishu" ${(editingBot?.domain || 'feishu') === 'feishu' ? 'selected' : ''}>飞书国内版 (feishu.cn)</option>
+            <option value="lark" ${editingBot?.domain === 'lark' ? 'selected' : ''}>Lark 国际版 (larksuite.com)</option>
+          </select>
+        </label>
+        <label>
+          <span>默认模型档位</span>
+          <select name="defaultModel">
+            ${['flash', 'pro', 'flash_lite']
+              .map(
+                (m) =>
+                  `<option value="${m}" ${(editingBot?.defaultModel || 'flash') === m ? 'selected' : ''}>${m}</option>`,
+              )
+              .join('')}
+          </select>
+        </label>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="enabled" ${(editingBot?.enabled ?? true) ? 'checked' : ''} />
+        <span>保存后立即启用长连接</span>
+      </label>
+      <div class="actions">
+        <button type="button" class="btn" data-action="test-bot-form">测试凭据</button>
+        <button type="submit" class="btn btn-primary">保存机器人</button>
+      </div>
+    </form>
+  `;
+
   const wizardHtml =
     showBotWizard || editingBot
       ? `
@@ -199,61 +382,17 @@ function renderBotsTab(s: DashboardState): string {
           <button class="btn" data-action="close-bot-form">取消</button>
         </div>
 
-        <details class="guide-box" ${editingBot ? '' : 'open'}>
-          <summary>📘 飞书开放平台快速创建指引（支持一键复制权限 JSON）</summary>
-          <div class="guide-body">
-            ${s.setupGuide.steps.map((st) => `<div>${esc(st)}</div>`).join('')}
-            <div class="copy-header">
-              <span>批量导入权限 JSON（粘贴到飞书开放平台 → 权限管理 → 批量导入/导出权限）</span>
-              <button class="btn btn-sm" data-action="copy-perms-json">复制 JSON</button>
-            </div>
-            <pre class="code-box">${esc(s.setupGuide.permissionsJson)}</pre>
+        ${
+          editingBot
+            ? manualPaneHtml
+            : `
+          <div class="mode-switch">
+            <button type="button" class="tab ${wizardMode === 'qr' ? 'active' : ''}" data-action="wizard-mode-qr">📱 扫码一键创建（推荐）</button>
+            <button type="button" class="tab ${wizardMode === 'manual' ? 'active' : ''}" data-action="wizard-mode-manual">🔑 已有凭据手动填入</button>
           </div>
-        </details>
-
-        <form id="bot-form" class="grid-form">
-          <input type="hidden" name="id" value="${esc(editingBot?.id || '')}" />
-          <label>
-            <span>机器人名称（用于区分用途与权限）</span>
-            <input name="name" required placeholder="例如：研发协作机器人 / 运维值守机器人" value="${esc(editingBot?.name || '')}" />
-          </label>
-          <label>
-            <span>App ID</span>
-            <input name="appId" required placeholder="cli_xxxxxxxxxxxx" value="${esc(editingBot?.appId || '')}" />
-          </label>
-          <label>
-            <span>App Secret（存入 ${esc(s.secretsBackend)}，对大模型完全不可见）</span>
-            <input name="appSecret" type="password" ${editingBot ? '' : 'required'} placeholder="${editingBot ? '留空表示保持原 Secret 不变' : '输入飞书 App Secret'}" />
-          </label>
-          <div class="grid-2">
-            <label>
-              <span>服务区域</span>
-              <select name="domain">
-                <option value="feishu" ${(editingBot?.domain || 'feishu') === 'feishu' ? 'selected' : ''}>飞书国内版 (feishu.cn)</option>
-                <option value="lark" ${editingBot?.domain === 'lark' ? 'selected' : ''}>Lark 国际版 (larksuite.com)</option>
-              </select>
-            </label>
-            <label>
-              <span>默认模型档位</span>
-              <select name="defaultModel">
-                ${['flash', 'pro', 'flash_lite']
-                  .map(
-                    (m) =>
-                      `<option value="${m}" ${(editingBot?.defaultModel || 'flash') === m ? 'selected' : ''}>${m}</option>`,
-                  )
-                  .join('')}
-              </select>
-            </label>
-          </div>
-          <label class="checkbox-row">
-            <input type="checkbox" name="enabled" ${(editingBot?.enabled ?? true) ? 'checked' : ''} />
-            <span>保存后立即启用长连接</span>
-          </label>
-          <div class="actions">
-            <button type="button" class="btn" data-action="test-bot-form">测试凭据</button>
-            <button type="submit" class="btn btn-primary">保存机器人</button>
-          </div>
-        </form>
+          ${wizardMode === 'qr' ? qrPaneHtml : manualPaneHtml}
+        `
+        }
       </div>`
       : '';
 
@@ -603,11 +742,38 @@ function bindDomEvents(): void {
       } else if (action === 'open-bot-wizard') {
         editingBotId = null;
         showBotWizard = true;
+        wizardMode = 'qr';
         render();
       } else if (action === 'close-bot-form') {
+        stopQrPolling();
+        qrSession = null;
         editingBotId = null;
         showBotWizard = false;
         render();
+      } else if (action === 'wizard-mode-qr') {
+        wizardMode = 'qr';
+        render();
+      } else if (action === 'wizard-mode-manual') {
+        stopQrPolling();
+        wizardMode = 'manual';
+        render();
+      } else if (action === 'reset-qr') {
+        stopQrPolling();
+        qrSession = null;
+        render();
+      } else if (action === 'open-qr-link' && qrSession) {
+        try {
+          await app.openLink({ url: qrSession.verificationUriComplete });
+        } catch {
+          showToast('请直接用手机飞书扫码，或点击「复制链接」在浏览器打开', 'info');
+        }
+      } else if (action === 'copy-qr-link' && qrSession) {
+        try {
+          await navigator.clipboard.writeText(qrSession.verificationUriComplete);
+          showToast('已复制创建链接', 'success');
+        } catch {
+          showToast(qrSession.verificationUriComplete, 'info');
+        }
       } else if (action === 'edit-bot') {
         editingBotId = btn.dataset.id || null;
         showBotWizard = false;
@@ -751,6 +917,40 @@ function bindDomEvents(): void {
     };
   }
 
+  const qrBotForm = document.getElementById('qr-bot-form') as HTMLFormElement | null;
+  if (qrBotForm) {
+    qrBotForm.onsubmit = async (e) => {
+      e.preventDefault();
+      if (qrLoading) return;
+      const fd = new FormData(qrBotForm);
+      qrLoading = true;
+      render();
+      const res = await callTool<{
+        sessionId: string;
+        userCode: string;
+        verificationUriComplete: string;
+        qrSvg: string;
+        interval: number;
+        domain: 'feishu' | 'lark';
+      }>('app_qr_register_begin', {
+        name: String(fd.get('name') || '') || undefined,
+        domain: String(fd.get('domain') || 'feishu'),
+        defaultModel: String(fd.get('defaultModel') || 'flash'),
+      });
+      qrLoading = false;
+      if (res?.sessionId) {
+        qrSession = {
+          ...res,
+          statusText: '📱 请使用手机飞书扫描左侧二维码并点击确认…',
+        };
+        render();
+        scheduleQrPoll(res.interval * 1000);
+      } else {
+        render();
+      }
+    };
+  }
+
   const botForm = document.getElementById('bot-form') as HTMLFormElement | null;
   if (botForm) {
     botForm.onsubmit = async (e) => {
@@ -824,6 +1024,11 @@ app.ontoolresult = (result) => {
       ['bots', 'bindings', 'permissions', 'queue'].includes(state.initialTab)
     ) {
       currentTab = state.initialTab as typeof currentTab;
+    }
+    if (state.startQrCreate) {
+      currentTab = 'bots';
+      showBotWizard = true;
+      wizardMode = 'qr';
     }
     render();
   }
