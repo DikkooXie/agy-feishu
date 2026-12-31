@@ -9,12 +9,14 @@ import { extractLatestTurn } from './transcript.js';
 
 export interface ActiveStreamContext {
   conversationId: string;
+  conversationTitle?: string;
   botId: string;
   bindingId: string;
   chatId: string;
   threadId: string | null;
   cardMessageId: string;
   senderName: string;
+  senderOpenId?: string | null;
   baselineStepIndex: number;
   getQueueCount: () => number;
   client: lark.Client;
@@ -66,7 +68,9 @@ export class TurnStreamer {
         botId: this.ctx.botId,
         bindingId: this.ctx.bindingId,
         conversationId: this.ctx.conversationId,
+        conversationTitle: this.ctx.conversationTitle,
         senderName: this.ctx.senderName,
+        senderOpenId: this.ctx.senderOpenId,
         bodyMarkdown: snapshot.assistantText,
         toolSteps: snapshot.toolSteps,
         queueCount: qCount,
@@ -96,7 +100,9 @@ export class TurnStreamer {
       botId: this.ctx.botId,
       bindingId: this.ctx.bindingId,
       conversationId: this.ctx.conversationId,
+      conversationTitle: this.ctx.conversationTitle,
       senderName: this.ctx.senderName,
+      senderOpenId: this.ctx.senderOpenId,
       bodyMarkdown: finalBody,
       toolSteps: finalTools,
       queueCount: this.ctx.getQueueCount(),

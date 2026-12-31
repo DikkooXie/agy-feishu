@@ -79,6 +79,21 @@ export class BotPool {
     const cached = managed.userNameCache.get(openId);
     if (cached) return cached;
 
+    // Check saved permission displayName (excluding placeholder labels)
+    const perm = this.db
+      .listPermissions({ botId })
+      .find(
+        (p) =>
+          p.openId === openId &&
+          p.displayName &&
+          !p.displayName.startsWith('ou_') &&
+          !p.displayName.includes('扫码创建者'),
+      );
+    if (perm?.displayName) {
+      managed.userNameCache.set(openId, perm.displayName);
+      return perm.displayName;
+    }
+
     try {
       const resp = await managed.client.contact.user.get({
         path: { user_id: openId },
@@ -92,7 +107,14 @@ export class BotPool {
     } catch {
       // contact:user.base:readonly might not be granted; fall back gracefully
     }
-    return openId.slice(0, 10);
+    return openId;
+  }
+
+  cacheUserName(botId: string, openId: string, name: string): void {
+    const managed = this.bots.get(botId);
+    if (managed && openId && name && !name.startsWith('ou_')) {
+      managed.userNameCache.set(openId, name);
+    }
   }
 
   async testConnection(input: {
@@ -238,6 +260,12 @@ export class BotPool {
               };
             })
             .filter((m) => Boolean(m.openId));
+
+          for (const m of mentions) {
+            if (m.openId && m.name) {
+              this.cacheUserName(rec.id, m.openId, m.name);
+            }
+          }
 
           const senderName = await this.resolveUserName(rec.id, senderOpenId);
 

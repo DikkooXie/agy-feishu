@@ -12,12 +12,24 @@ export function truncateMarkdown(md: string): { text: string; truncated: boolean
   };
 }
 
+function formatFeishuUserLabel(name?: string | null, openId?: string | null): string {
+  if (name && !name.startsWith('ou_')) {
+    return name;
+  }
+  if (openId && openId.startsWith('ou_')) {
+    return `<at id=${openId}></at>`;
+  }
+  return name || '成员';
+}
+
 export interface StreamingCardOptions {
   status: 'running' | 'done' | 'interrupted' | 'error';
   botId: string;
   bindingId: string;
   conversationId: string;
+  conversationTitle?: string;
   senderName: string;
+  senderOpenId?: string | null;
   bodyMarkdown: string;
   toolSteps?: string[];
   queueCount?: number;
@@ -70,10 +82,9 @@ export function buildStreamingCard(opts: StreamingCardOptions): Record<string, u
     });
   }
 
-  const footerParts = [
-    `发起人：${opts.senderName}`,
-    `会话：\`${opts.conversationId.slice(0, 8)}\``,
-  ];
+  const userLabel = formatFeishuUserLabel(opts.senderName, opts.senderOpenId);
+  const convLabel = opts.conversationTitle?.trim() || '当前会话';
+  const footerParts = [`发起人：${userLabel}`, `会话：${convLabel}`];
   if (typeof opts.queueCount === 'number' && opts.queueCount > 0) {
     footerParts.push(`队列待处理：${opts.queueCount}`);
   }
@@ -150,11 +161,15 @@ export function buildQueuedCard(opts: {
   botId: string;
   bindingId: string;
   conversationId: string;
+  conversationTitle?: string;
   queueItemId: string;
   senderName: string;
+  senderOpenId?: string | null;
   position: number;
   preview: string;
 }): Record<string, unknown> {
+  const userLabel = formatFeishuUserLabel(opts.senderName, opts.senderOpenId);
+  const convLabel = opts.conversationTitle?.trim() || '当前会话';
   return {
     schema: '2.0',
     config: { wide_screen_mode: true, update_multi: true },
@@ -166,7 +181,7 @@ export function buildQueuedCard(opts: {
       elements: [
         {
           tag: 'markdown',
-          content: `**${opts.senderName}** 的消息已进入会话 \`${opts.conversationId.slice(0, 8)}\` 的串行队列，当前任务完成后会自动执行。\n\n> ${opts.preview.slice(0, 180)}`,
+          content: `${userLabel} 的消息已进入「${convLabel}」的串行队列，当前任务完成后会自动执行。\n\n> ${opts.preview.slice(0, 180)}`,
         },
         {
           tag: 'button',
@@ -189,18 +204,23 @@ export function buildQuestionCard(opts: {
   questionId: string;
   botId: string;
   conversationId: string;
+  conversationTitle?: string;
   initiatorName: string | null;
+  initiatorOpenId?: string | null;
   questions: QuestionSpec[];
   answered?: {
     byName: string;
+    byOpenId?: string | null;
     answers: QuestionAnswer[];
   };
 }): Record<string, unknown> {
+  const convLabel = opts.conversationTitle?.trim() || '当前会话';
   if (opts.answered) {
     const summaryLines = opts.answered.answers.map((a, idx) => {
       const chosen = [...a.selected, ...(a.customText ? [`自定义：${a.customText}`] : [])].join('、');
       return `**Q${idx + 1}. ${a.question}**\n> 已选择：${chosen || '（空）'}`;
     });
+    const answererLabel = formatFeishuUserLabel(opts.answered.byName, opts.answered.byOpenId);
 
     return {
       schema: '2.0',
@@ -218,7 +238,7 @@ export function buildQuestionCard(opts: {
           { tag: 'hr' },
           {
             tag: 'markdown',
-            content: `<font color='grey'>回答者：${opts.answered.byName} · 会话：\`${opts.conversationId.slice(0, 8)}\`</font>`,
+            content: `<font color='grey'>回答者：${answererLabel} · 会话：${convLabel}</font>`,
           },
         ],
       },
@@ -270,8 +290,12 @@ export function buildQuestionCard(opts: {
     },
   });
 
-  const permHint = opts.initiatorName
-    ? `仅任务发起人（${opts.initiatorName}）、Admin 或 Owner 可提交作答。`
+  const initiatorLabel =
+    opts.initiatorName || opts.initiatorOpenId
+      ? formatFeishuUserLabel(opts.initiatorName, opts.initiatorOpenId)
+      : null;
+  const permHint = initiatorLabel
+    ? `仅任务发起人（${initiatorLabel}）、Admin 或 Owner 可提交作答。`
     : '仅 Admin 或 Owner 可提交作答。';
 
   return {
@@ -299,12 +323,14 @@ export function buildQuestionCard(opts: {
 
 export function buildDesktopSyncCard(opts: {
   conversationId: string;
+  conversationTitle?: string;
   userPrompt: string;
   assistantReply: string;
 }): Record<string, unknown> {
   const { text } = truncateMarkdown(opts.assistantReply || '_（无文本输出）_');
   const promptPreview =
     opts.userPrompt.length > 500 ? `${opts.userPrompt.slice(0, 500)}…` : opts.userPrompt;
+  const convLabel = opts.conversationTitle?.trim() || '当前会话';
 
   return {
     schema: '2.0',
@@ -327,7 +353,7 @@ export function buildDesktopSyncCard(opts: {
         { tag: 'hr' },
         {
           tag: 'markdown',
-          content: `<font color='grey'>会话：\`${opts.conversationId.slice(0, 8)}\` · 双向同步（可在 agy-feishu 面板关闭）</font>`,
+          content: `<font color='grey'>会话：${convLabel} · 桌面端双向同步</font>`,
         },
       ],
     },

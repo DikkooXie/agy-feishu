@@ -129,6 +129,32 @@ export class AntigravityClient {
     return res?.state?.runState || null;
   }
 
+  async getConversationTitle(conversationId: string): Promise<string> {
+    const res = await this.callConversationService<{
+      annotations?: { title?: string };
+      state?: { summary?: string };
+    }>('GetConversation', { conversationId });
+    const rpcTitle = res?.annotations?.title?.trim() || res?.state?.summary?.trim();
+    if (rpcTitle) {
+      return rpcTitle.length > 32 ? `${rpcTitle.slice(0, 32)}…` : rpcTitle;
+    }
+
+    const { antigravityAppDataDir } = getPaths();
+    const transcriptPath = path.join(
+      antigravityAppDataDir,
+      'brain',
+      conversationId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl',
+    );
+    const localTitle = fs.existsSync(transcriptPath) ? readFirstUserTitle(transcriptPath) : '';
+    if (localTitle) {
+      return localTitle.length > 32 ? `${localTitle.slice(0, 32)}…` : localTitle;
+    }
+    return '当前会话';
+  }
+
   async listLocalConversations(pageSize = 30): Promise<LocalConversationSummary[]> {
     const viaRpc = await this.callConversationService<{
       conversations?: Array<{

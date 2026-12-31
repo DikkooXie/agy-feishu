@@ -212,6 +212,7 @@ export class DaemonController {
         createdBy: evt.senderOpenId,
       });
 
+      const convTitle = await this.agy.getConversationTitle(convId).catch(() => '新会话');
       const cardId = await this.pool.sendCard({
         botId: evt.botId,
         chatId: evt.chatId,
@@ -222,7 +223,9 @@ export class DaemonController {
           botId: evt.botId,
           bindingId: activeBinding.id,
           conversationId: convId,
+          conversationTitle: convTitle,
           senderName: evt.senderName,
+          senderOpenId: evt.senderOpenId,
           bodyMarkdown: '_已自动创建并绑定新会话，正在思考中…_',
           queueCount: 0,
         }),
@@ -246,12 +249,14 @@ export class DaemonController {
       if (cardId) {
         this.startStreamer({
           conversationId: convId,
+          conversationTitle: convTitle,
           botId: evt.botId,
           bindingId: activeBinding.id,
           chatId: evt.chatId,
           threadId: evt.threadId,
           cardMessageId: cardId,
           senderName: evt.senderName,
+          senderOpenId: evt.senderOpenId,
           baselineStepIndex: -1,
         });
       }
@@ -329,6 +334,9 @@ export class DaemonController {
 
       const pending = this.db.listPendingQueue(activeBinding.conversationId);
       const pos = Math.max(1, pending.findIndex((p) => p.id === item.id) + 1);
+      const convTitle = await this.agy
+        .getConversationTitle(activeBinding.conversationId)
+        .catch(() => activeBinding.title || '当前会话');
       const qCardId = await this.pool.sendCard({
         botId: evt.botId,
         chatId: evt.chatId,
@@ -338,8 +346,10 @@ export class DaemonController {
           botId: evt.botId,
           bindingId: activeBinding.id,
           conversationId: activeBinding.conversationId,
+          conversationTitle: convTitle,
           queueItemId: item.id,
           senderName: evt.senderName,
+          senderOpenId: evt.senderOpenId,
           position: pos,
           preview: cleanText || '(附件)',
         }),
@@ -632,6 +642,9 @@ export class DaemonController {
 
       const baselineStepIndex = getLatestStepIndex(conversationId);
       const pendingCount = this.db.listPendingQueue(conversationId).length;
+      const convTitle = await this.agy
+        .getConversationTitle(conversationId)
+        .catch(() => binding.title || '当前会话');
 
       // Reuse queued card if present, otherwise send a new streaming card
       let cardMessageId = item.cardMessageId;
@@ -640,7 +653,9 @@ export class DaemonController {
         botId: item.botId,
         bindingId: item.bindingId,
         conversationId,
+        conversationTitle: convTitle,
         senderName: item.senderName,
+        senderOpenId: item.senderOpenId,
         bodyMarkdown: '_正在提交给 Antigravity 执行…_',
         queueCount: pendingCount,
       });
@@ -675,12 +690,14 @@ export class DaemonController {
       if (cardMessageId) {
         this.startStreamer({
           conversationId,
+          conversationTitle: convTitle,
           botId: item.botId,
           bindingId: item.bindingId,
           chatId: item.chatId,
           threadId: item.threadId,
           cardMessageId,
           senderName: item.senderName,
+          senderOpenId: item.senderOpenId,
           baselineStepIndex,
         });
       }
@@ -722,12 +739,14 @@ export class DaemonController {
 
   private startStreamer(opts: {
     conversationId: string;
+    conversationTitle?: string;
     botId: string;
     bindingId: string;
     chatId: string;
     threadId: string | null;
     cardMessageId: string;
     senderName: string;
+    senderOpenId?: string | null;
     baselineStepIndex: number;
   }): void {
     const existing = this.streamers.get(opts.conversationId);
@@ -981,13 +1000,16 @@ export class DaemonController {
         waiter.resolve(answers);
       }
 
+      const convTitle = await this.agy.getConversationTitle(pq.conversationId).catch(() => '当前会话');
       const updatedCard = buildQuestionCard({
         questionId: pq.id,
         botId: pq.botId,
         conversationId: pq.conversationId,
+        conversationTitle: convTitle,
         initiatorName: pq.initiatorName,
+        initiatorOpenId: pq.initiatorOpenId,
         questions: pq.questions,
-        answered: { byName: operatorName, answers },
+        answered: { byName: operatorName, byOpenId: evt.operatorOpenId, answers },
       });
 
       return {
@@ -1029,11 +1051,14 @@ export class DaemonController {
       questions: opts.questions,
     });
 
+    const convTitle = await this.agy.getConversationTitle(opts.conversationId).catch(() => '当前会话');
     const card = buildQuestionCard({
       questionId: pq.id,
       botId: binding.botId,
       conversationId: opts.conversationId,
+      conversationTitle: convTitle,
       initiatorName: turn?.initiatorName ?? null,
+      initiatorOpenId: turn?.initiatorOpenId ?? null,
       questions: opts.questions,
     });
 
@@ -1199,6 +1224,7 @@ export class DaemonController {
         const lastSynced = Number(this.db.getMeta(lastSyncedKey) || '-1');
         if (snapshot.lastStepIndex > lastSynced) {
           this.db.setMeta(lastSyncedKey, String(snapshot.lastStepIndex));
+          const convTitle = await this.agy.getConversationTitle(convId).catch(() => '当前会话');
           for (const b of syncBindings) {
             await this.pool
               .sendCard({
@@ -1208,6 +1234,7 @@ export class DaemonController {
                 replyInThread: Boolean(b.threadId),
                 card: buildDesktopSyncCard({
                   conversationId: convId,
+                  conversationTitle: convTitle,
                   userPrompt: snapshot.userPrompt,
                   assistantReply: snapshot.assistantText,
                 }),

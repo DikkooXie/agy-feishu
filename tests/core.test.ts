@@ -228,23 +228,30 @@ describe('Transcript Parser, Message Parser & Cards', () => {
     expect(parsed.text).toBe('给 @Alice 开协作者权限');
   });
 
-  it('builds valid interactive cards for streaming and Q&A', () => {
+  it('builds valid interactive cards for streaming and Q&A with readable user mentions and session titles', () => {
     const streamCard = buildStreamingCard({
       status: 'running',
       botId: 'b1',
       bindingId: 'bind1',
       conversationId: '12345678-1234-1234-1234-1234567890ab',
-      senderName: 'Alice',
+      conversationTitle: '飞书插件开发会话',
+      senderName: 'ou_5286fddcfd0a6b4fcd17a1bd0c11499a',
+      senderOpenId: 'ou_5286fddcfd0a6b4fcd17a1bd0c11499a',
       bodyMarkdown: 'Working...',
       toolSteps: ['`read_file`: index.ts'],
       queueCount: 2,
     });
     expect(streamCard.schema).toBe('2.0');
+    const serialized = JSON.stringify(streamCard);
+    expect(serialized).toContain('<at id=ou_5286fddcfd0a6b4fcd17a1bd0c11499a></at>');
+    expect(serialized).toContain('飞书插件开发会话');
+    expect(serialized).not.toContain('12345678');
 
     const qCard = buildQuestionCard({
       questionId: 'ask_1',
       botId: 'b1',
       conversationId: '12345678-1234-1234-1234-1234567890ab',
+      conversationTitle: '飞书插件开发会话',
       initiatorName: 'Alice',
       questions: [
         { question: '选哪个数据库？', options: ['SQLite', 'Postgres'], is_multi_select: false },
@@ -355,6 +362,7 @@ describe('Model Inheritance for Mounted Conversations', () => {
       sendMessageAsUser: async (opts: { conversationId: string; model?: string; content: string }) => {
         sentCalls.push(opts);
       },
+      getConversationTitle: async () => 'Mounted Pro Session',
     } as unknown as import('../src/daemon/agentapi.js').AntigravityClient;
 
     const bot = db.createBot({ name: 'Dev Bot', appId: 'cli_model_test', defaultModel: 'flash' });
