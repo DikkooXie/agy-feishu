@@ -239,7 +239,7 @@ async function main(): Promise<void> {
       inputSchema: {
         domain: z.enum(['feishu', 'lark']).default('feishu'),
         name: z.string().optional(),
-        defaultModel: z.string().default('flash'),
+        defaultModel: z.string().default(''),
       },
       _meta: APP_ONLY_META,
     },
@@ -250,7 +250,7 @@ async function main(): Promise<void> {
         deviceCode: reg.deviceCode,
         domain: reg.domain,
         customName: args.name?.trim() || undefined,
-        defaultModel: args.defaultModel.trim() || 'flash',
+        defaultModel: args.defaultModel.trim(),
         expiresAt: Date.now() + reg.expiresIn * 1000,
       });
 
@@ -389,7 +389,7 @@ async function main(): Promise<void> {
         appId: z.string().min(1),
         appSecret: z.string().optional(),
         domain: z.enum(['feishu', 'lark']).default('feishu'),
-        defaultModel: z.string().default('flash'),
+        defaultModel: z.string().default(''),
         enabled: z.boolean().default(true),
       },
       _meta: APP_ONLY_META,
@@ -401,7 +401,7 @@ async function main(): Promise<void> {
           name: args.name.trim(),
           appId: args.appId.trim(),
           domain: args.domain,
-          defaultModel: args.defaultModel.trim() || 'flash',
+          defaultModel: args.defaultModel.trim(),
           enabled: args.enabled,
         });
       } else {
@@ -409,7 +409,7 @@ async function main(): Promise<void> {
           name: args.name.trim(),
           appId: args.appId.trim(),
           domain: args.domain,
-          defaultModel: args.defaultModel.trim() || 'flash',
+          defaultModel: args.defaultModel.trim(),
           enabled: args.enabled,
         });
       }

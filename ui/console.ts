@@ -245,7 +245,8 @@ function renderBotsTab(s: DashboardState): string {
             <div>
               <div class="card-title">${esc(b.name)} ${renderStatusBadge(b.status)}</div>
               <div class="meta">
-                App ID: <code>${esc(b.appId)}</code> · 平台: <code>${esc(b.domain)}</code> · 默认模型: <code>${esc(b.defaultModel)}</code>
+                App ID: <code>${esc(b.appId)}</code> · 平台: <code>${esc(b.domain)}</code>
+                ${b.defaultModel ? ` · 新建会话模型: <code>${esc(b.defaultModel)}</code>` : ''}
                 ${b.botOpenId ? ` · Bot OpenID: <code>${esc(b.botOpenId)}</code>` : ''}
               </div>
               <div class="meta">App Secret: <code>${esc(b.maskedSecret)}</code></div>
@@ -297,14 +298,20 @@ function renderBotsTab(s: DashboardState): string {
               </select>
             </label>
           </div>
-          <label>
-            <span>默认模型档位</span>
-            <select name="defaultModel">
-              <option value="flash" selected>flash（推荐，均衡快速）</option>
-              <option value="pro">pro（强推理）</option>
-              <option value="flash_lite">flash_lite（极速轻量）</option>
-            </select>
-          </label>
+          <details class="guide-box">
+            <summary>⚙️ 高级选项（可选）</summary>
+            <div class="guide-body">
+              <label>
+                <span>仅 <code>/new</code> 新建会话时的默认模型（挂载已有会话始终跟随原会话模型，不做覆盖）</span>
+                <select name="defaultModel">
+                  <option value="" selected>跟随 Antigravity 默认</option>
+                  <option value="flash">flash（均衡快速）</option>
+                  <option value="pro">pro（强推理）</option>
+                  <option value="flash_lite">flash_lite（极速轻量）</option>
+                </select>
+              </label>
+            </div>
+          </details>
           <div class="actions">
             <button type="submit" class="btn btn-primary" ${qrLoading ? 'disabled' : ''}>
               ${qrLoading ? '正在生成二维码…' : '📱 生成飞书扫码创建二维码'}
@@ -351,12 +358,17 @@ function renderBotsTab(s: DashboardState): string {
           </select>
         </label>
         <label>
-          <span>默认模型档位</span>
+          <span>新建会话模型（挂载已有会话不覆盖）</span>
           <select name="defaultModel">
-            ${['flash', 'pro', 'flash_lite']
+            ${[
+              { v: '', l: '跟随 Antigravity 默认' },
+              { v: 'flash', l: 'flash' },
+              { v: 'pro', l: 'pro' },
+              { v: 'flash_lite', l: 'flash_lite' },
+            ]
               .map(
                 (m) =>
-                  `<option value="${m}" ${(editingBot?.defaultModel || 'flash') === m ? 'selected' : ''}>${m}</option>`,
+                  `<option value="${m.v}" ${(editingBot?.defaultModel || '') === m.v ? 'selected' : ''}>${m.l}</option>`,
               )
               .join('')}
           </select>
@@ -935,7 +947,7 @@ function bindDomEvents(): void {
       }>('app_qr_register_begin', {
         name: String(fd.get('name') || '') || undefined,
         domain: String(fd.get('domain') || 'feishu'),
-        defaultModel: String(fd.get('defaultModel') || 'flash'),
+        defaultModel: String(fd.get('defaultModel') || ''),
       });
       qrLoading = false;
       if (res?.sessionId) {
@@ -962,7 +974,7 @@ function bindDomEvents(): void {
         appId: String(fd.get('appId') || ''),
         appSecret: String(fd.get('appSecret') || '') || undefined,
         domain: String(fd.get('domain') || 'feishu'),
-        defaultModel: String(fd.get('defaultModel') || 'flash'),
+        defaultModel: String(fd.get('defaultModel') || ''),
         enabled: fd.get('enabled') === 'on',
       });
       if (next) {

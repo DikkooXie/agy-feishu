@@ -346,3 +346,38 @@ describe('Feishu One-Click QR Registration', () => {
     expect(done.userOpenId).toBe('ou_creator_1');
   });
 });
+
+describe('Model Inheritance for Mounted Conversations', () => {
+  it('does not override the mounted conversation model when dispatching messages', async () => {
+    const sentCalls: Array<{ conversationId: string; model?: string; content: string }> = [];
+    const fakeAgy = {
+      sendMessageAsUser: async (opts: { conversationId: string; model?: string; content: string }) => {
+        sentCalls.push(opts);
+      },
+    } as unknown as import('../src/daemon/agentapi.js').AntigravityClient;
+
+    const bot = db.createBot({ name: 'Dev Bot', appId: 'cli_model_test', defaultModel: 'flash' });
+    const bind = db.upsertBinding({
+      botId: bot.id,
+      chatId: 'oc_model_chat',
+      conversationId: 'conv-mounted-pro',
+    });
+    const item = db.enqueueItem({
+      conversationId: 'conv-mounted-pro',
+      bindingId: bind.id,
+      botId: bot.id,
+      chatId: 'oc_model_chat',
+      messageId: 'om_m1',
+      senderOpenId: 'ou_u1',
+      senderName: 'Alice',
+      content: 'hello',
+    });
+
+    const controller = new DaemonController(db, fakeAgy);
+    await controller.dispatchNext('conv-mounted-pro', item.id);
+
+    expect(sentCalls).toHaveLength(1);
+    expect(sentCalls[0].conversationId).toBe('conv-mounted-pro');
+    expect(sentCalls[0].model).toBeUndefined();
+  });
+});

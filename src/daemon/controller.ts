@@ -186,7 +186,7 @@ export class DaemonController {
 
       // Auto-create a new Antigravity conversation and bind to current chat/thread
       const convId = await this.agy.newConversation({
-        model: bot.defaultModel,
+        model: bot.defaultModel || undefined,
         title: `Feishu ${evt.threadId ? 'Thread' : 'Chat'} ${evt.chatId.slice(-6)}`,
         prompt: this.formatPromptForAgent({
           botName: bot.name,
@@ -497,7 +497,7 @@ export class DaemonController {
       if (cmd === '/new') {
         const bot = this.pool.getManagedBot(opts.botId);
         const convId = await this.agy.newConversation({
-          model: bot?.defaultModel || 'flash',
+          model: bot?.defaultModel || undefined,
           title: arg || `Feishu ${opts.evt.threadId ? 'Thread' : 'Chat'}`,
           prompt: `你现在已绑定到飞书协作空间（chat_id: ${opts.evt.chatId}）。请简短问好，等待团队成员 @ 你下达任务。`,
         });
@@ -698,9 +698,9 @@ export class DaemonController {
       });
 
       try {
+        // Do NOT pass `model` here so messages strictly follow the model selected in the mounted conversation.
         await this.agy.sendMessageAsUser({
           conversationId,
-          model: bot.defaultModel,
           content: formattedPrompt,
         });
       } catch (err) {
