@@ -19,6 +19,11 @@ import {
   pollFeishuQrRegistration,
   type FeishuBrand,
 } from '../shared/feishu-registration.js';
+import {
+  createFeishuCollabChat,
+  listBotFeishuChats,
+  listChatFeishuThreads,
+} from '../shared/feishu-chats.js';
 import { callDaemonIpc, isDaemonReachable } from '../shared/ipc.js';
 import {
   deleteSecret,
@@ -181,6 +186,10 @@ async function main(): Promise<void> {
       inputSchema: {
         tab: z.enum(['bots', 'bindings', 'permissions', 'queue']).optional(),
         startQrCreate: z.boolean().optional(),
+        conversationId: z
+          .string()
+          .optional()
+          .describe('Pass the current Antigravity conversation ID when opening from an active chat so binding pre-selects it.'),
       },
       _meta: {
         ui: { resourceUri: APP_URI },
@@ -192,8 +201,18 @@ async function main(): Promise<void> {
         },
       },
     },
-    async (args) => {
+    async (args, extra) => {
       const snapshot = await buildDashboardSnapshot(db, agy);
+      const metaObj = (extra?._meta || {}) as Record<string, unknown>;
+      const detectedConversationId =
+        args.conversationId?.trim() ||
+        (typeof metaObj.conversationId === 'string' ? metaObj.conversationId : '') ||
+        (typeof metaObj['com.google.antigravity/conversationId'] === 'string'
+          ? String(metaObj['com.google.antigravity/conversationId'])
+          : '') ||
+        process.env.ANTIGRAVITY_CONVERSATION_ID ||
+        null;
+
       return {
         content: [
           {
@@ -202,8 +221,9 @@ async function main(): Promise<void> {
           },
         ],
         structuredContent: {
-          initialTab: args.tab || 'bots',
+          initialTab: args.tab || null,
           startQrCreate: Boolean(args.startQrCreate),
+          detectedConversationId,
           ...snapshot,
         },
       };
@@ -505,6 +525,129 @@ async function main(): Promise<void> {
       return {
         content: [{ type: 'text', text: result.ok ? 'Connection OK' : result.error || 'Failed' }],
         structuredContent: result,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_list_feishu_chats',
+    {
+      title: 'List Feishu Groups for Bot',
+      description: 'App-only tool to fetch all Feishu groups that the selected bot has joined.',
+      inputSchema: {
+        botId: z.string().min(1),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const bot = db.getBot(args.botId);
+      if (!bot) {
+        return {
+          content: [{ type: 'text', text: 'Bot not found' }],
+          structuredContent: { ok: false, chats: [], error: '找不到该机器人配置' },
+        };
+      }
+      const secret = loadSecret(bot.secretKey);
+      if (!secret) {
+        return {
+          content: [{ type: 'text', text: 'Missing secret' }],
+          structuredContent: { ok: false, chats: [], error: '缺少 App Secret，请先编辑保存机器人凭据' },
+        };
+      }
+      const res = await listBotFeishuChats({
+        appId: bot.appId,
+        appSecret: secret,
+        domain: bot.domain,
+      });
+      return {
+        content: [{ type: 'text', text: res.ok ? `Found ${res.chats.length} chats` : res.error || 'Failed' }],
+        structuredContent: res,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_list_feishu_threads',
+    {
+      title: 'List Recent Threads in Feishu Group',
+      description: 'App-only tool to list recent topics/messages in a Feishu group for thread-level binding.',
+      inputSchema: {
+        botId: z.string().min(1),
+        chatId: z.string().min(1),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const bot = db.getBot(args.botId);
+      if (!bot) {
+        return {
+          content: [{ type: 'text', text: 'Bot not found' }],
+          structuredContent: { ok: false, threads: [], error: '找不到该机器人配置' },
+        };
+      }
+      const secret = loadSecret(bot.secretKey);
+      if (!secret) {
+        return {
+          content: [{ type: 'text', text: 'Missing secret' }],
+          structuredContent: { ok: false, threads: [], error: '缺少 App Secret' },
+        };
+      }
+      const res = await listChatFeishuThreads({
+        appId: bot.appId,
+        appSecret: secret,
+        domain: bot.domain,
+        chatId: args.chatId,
+      });
+      return {
+        content: [{ type: 'text', text: res.ok ? `Found ${res.threads.length} threads` : res.error || 'Failed' }],
+        structuredContent: res,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_create_feishu_chat',
+    {
+      title: 'Create Feishu Collaboration Group',
+      description: 'App-only tool to create a new Feishu group with the bot and its Owner(s) automatically added.',
+      inputSchema: {
+        botId: z.string().min(1),
+        name: z.string().min(1),
+        description: z.string().optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const bot = db.getBot(args.botId);
+      if (!bot) {
+        return {
+          content: [{ type: 'text', text: 'Bot not found' }],
+          structuredContent: { ok: false, error: '找不到该机器人配置' },
+        };
+      }
+      const secret = loadSecret(bot.secretKey);
+      if (!secret) {
+        return {
+          content: [{ type: 'text', text: 'Missing secret' }],
+          structuredContent: { ok: false, error: '缺少 App Secret' },
+        };
+      }
+      const ownerIds = db
+        .listPermissions({ botId: bot.id })
+        .filter((p) => p.role === 'owner' || p.role === 'admin')
+        .map((p) => p.openId);
+      const uniqueOwners = [...new Set(ownerIds)];
+      const res = await createFeishuCollabChat({
+        appId: bot.appId,
+        appSecret: secret,
+        domain: bot.domain,
+        name: args.name,
+        description: args.description,
+        memberOpenIds: uniqueOwners,
+      });
+      return {
+        content: [{ type: 'text', text: res.ok ? 'Created group' : res.error || 'Failed' }],
+        structuredContent: res,
       };
     },
   );

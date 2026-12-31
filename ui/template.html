@@ -139,6 +139,33 @@
     .qr-svg-wrap svg { width: 200px; height: 200px; display: block; }
     .qr-info { flex: 1; min-width: 220px; }
     .qr-status { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+    .search-input { width: 100%; margin-bottom: 8px; }
+    .picker-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 8px; max-height: 240px; overflow-y: auto;
+    }
+    .picker-card {
+      text-align: left; padding: 10px 12px; border-radius: 8px; cursor: pointer;
+      border: 1px solid var(--color-border-primary, #d0d7de);
+      background: var(--color-background-secondary, #f6f8fa);
+      color: var(--color-text-primary, #1f2328);
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .picker-card:hover { border-color: var(--color-ring-primary, #2563eb); }
+    .picker-card.selected {
+      border-color: var(--color-ring-primary, #2563eb);
+      box-shadow: 0 0 0 1px var(--color-ring-primary, #2563eb);
+      background: var(--color-background-info, #ddf4ff);
+    }
+    .picker-title {
+      font-weight: 600; font-size: 13px; display: flex;
+      align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .sub-box {
+      padding: 10px 12px; border-radius: 8px; margin-bottom: 8px;
+      background: var(--color-background-secondary, #f6f8fa);
+      border: 1px solid var(--color-border-primary, #d0d7de);
+    }
     .loading { padding: 32px; text-align: center; color: var(--color-text-secondary, #57606a); }
   </style>
 </head>

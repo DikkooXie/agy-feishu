@@ -165,16 +165,23 @@ export class AntigravityClient {
       const convDir = path.join(brainRoot, entry.name);
       const transcriptPath = path.join(convDir, '.system_generated', 'logs', 'transcript.jsonl');
       let mtime = '';
+      let title = '';
       try {
-        const stat = fs.statSync(fs.existsSync(transcriptPath) ? transcriptPath : convDir);
+        const hasTranscript = fs.existsSync(transcriptPath);
+        const stat = fs.statSync(hasTranscript ? transcriptPath : convDir);
         mtime = stat.mtime.toISOString();
+        if (hasTranscript) {
+          title = readFirstUserTitle(transcriptPath);
+        }
       } catch {
         continue;
       }
+      // Skip internal intent-classifier conversations
+      if (title.includes('strict JSON intent classifier for agy-feishu')) continue;
       summaries.push({
         id: entry.name,
-        title: entry.name.slice(0, 8),
-        summary: '',
+        title: title || `会话 ${entry.name.slice(0, 8)}`,
+        summary: title,
         runState: 'UNKNOWN',
         updateTime: mtime,
         archived: false,
@@ -184,4 +191,34 @@ export class AntigravityClient {
     summaries.sort((a, b) => b.updateTime.localeCompare(a.updateTime));
     return summaries.slice(0, pageSize);
   }
+}
+
+function readFirstUserTitle(transcriptPath: string): string {
+  try {
+    const fd = fs.openSync(transcriptPath, 'r');
+    const buf = Buffer.alloc(16 * 1024);
+    const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const chunk = buf.toString('utf8', 0, bytesRead);
+    for (const line of chunk.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const step = JSON.parse(trimmed) as { type?: string; content?: string };
+        if (step.type === 'USER_INPUT' && step.content) {
+          const match = step.content.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
+          const text = (match ? match[1] : step.content)
+            .replace(/^\[agy-feishu[\s\S]*?\]\s*/gm, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (text) return text.length > 48 ? `${text.slice(0, 48)}…` : text;
+        }
+      } catch {
+        // ignore partial line
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return '';
 }

@@ -74,8 +74,9 @@ interface ConversationSummary {
 }
 
 interface DashboardState {
-  initialTab?: string;
+  initialTab?: string | null;
   startQrCreate?: boolean;
+  detectedConversationId?: string | null;
   daemonOnline: boolean;
   secretsBackend: string;
   bots: BotItem[];
@@ -92,6 +93,20 @@ interface DashboardState {
   };
 }
 
+interface FeishuChatItem {
+  chatId: string;
+  name: string;
+  description: string;
+  chatMode: string;
+}
+
+interface FeishuThreadItem {
+  threadId: string;
+  messageId: string;
+  preview: string;
+  createTime: string;
+}
+
 interface QrWizardSession {
   sessionId: string;
   userCode: string;
@@ -103,6 +118,7 @@ interface QrWizardSession {
 }
 
 let state: DashboardState | null = null;
+let isInConversationPane = false;
 let currentTab: 'bots' | 'bindings' | 'permissions' | 'queue' = 'bots';
 let editingBotId: string | null = null;
 let showBotWizard = false;
@@ -110,8 +126,95 @@ let wizardMode: 'qr' | 'manual' = 'qr';
 let qrSession: QrWizardSession | null = null;
 let qrPollTimer: number | null = null;
 let qrLoading = false;
+
+// Visual Binding Picker State (zero manual ID copy-paste)
+let bindBotId = '';
+let bindConvId = '';
+let bindChatId = '';
+let bindScope: 'chat' | 'thread' = 'chat';
+let bindThreadId = '';
+let bindSync = true;
+let bindTrigger: 'mention' | 'all' = 'mention';
+let chatSearchQuery = '';
+let showCreateGroupBox = false;
+let creatingGroup = false;
+let feishuChatsByBot: Record<string, { loading: boolean; loaded: boolean; chats: FeishuChatItem[]; error?: string }> = {};
+let feishuThreadsByChat: Record<string, { loading: boolean; loaded: boolean; threads: FeishuThreadItem[]; error?: string }> = {};
+
 let toastMsg = '';
 let toastKind: 'info' | 'success' | 'error' = 'info';
+
+function ensureBindingDefaults(s: DashboardState): void {
+  if (!bindBotId || !s.bots.some((b) => b.id === bindBotId)) {
+    const preferred = s.bots.find((b) => b.enabled) || s.bots[0];
+    bindBotId = preferred?.id || '';
+  }
+  if (!bindConvId || !s.conversations.some((c) => c.id === bindConvId)) {
+    bindConvId = s.detectedConversationId || s.conversations[0]?.id || '';
+  }
+}
+
+async function loadFeishuChats(botId: string, force = false): Promise<void> {
+  if (!botId) return;
+  const existing = feishuChatsByBot[botId];
+  if (existing?.loading) return;
+  if (existing?.loaded && !force) return;
+
+  feishuChatsByBot[botId] = {
+    loading: true,
+    loaded: Boolean(existing?.loaded),
+    chats: existing?.chats || [],
+  };
+  render();
+
+  const res = await callTool<{ ok: boolean; chats: FeishuChatItem[]; error?: string }>(
+    'app_list_feishu_chats',
+    { botId },
+  );
+  if (res) {
+    feishuChatsByBot[botId] = {
+      loading: false,
+      loaded: true,
+      chats: res.chats || [],
+      error: res.ok ? undefined : res.error,
+    };
+    if (!bindChatId && res.chats?.length === 1) {
+      bindChatId = res.chats[0].chatId;
+    }
+  } else {
+    feishuChatsByBot[botId] = {
+      loading: false,
+      loaded: true,
+      chats: [],
+      error: '拉取飞书群列表失败',
+    };
+  }
+  render();
+}
+
+async function loadFeishuThreads(botId: string, chatId: string, force = false): Promise<void> {
+  if (!botId || !chatId) return;
+  const key = `${botId}:${chatId}`;
+  const existing = feishuThreadsByChat[key];
+  if (existing?.loading) return;
+  if (existing?.loaded && !force) return;
+
+  feishuThreadsByChat[key] = {
+    loading: true,
+    loaded: Boolean(existing?.loaded),
+    threads: existing?.threads || [],
+  };
+  render();
+
+  const res = await callTool<{ ok: boolean; threads: FeishuThreadItem[]; error?: string }>(
+    'app_list_feishu_threads',
+    { botId, chatId },
+  );
+  feishuThreadsByChat[key] = res
+    ? { loading: false, loaded: true, threads: res.threads || [], error: res.ok ? undefined : res.error }
+    : { loading: false, loaded: true, threads: [], error: '拉取话题失败' };
+  render();
+}
 
 function stopQrPolling(): void {
   if (qrPollTimer !== null) {
@@ -422,36 +525,166 @@ function renderBotsTab(s: DashboardState): string {
 }
 
 function renderBindingsTab(s: DashboardState): string {
-  const botOptions = s.bots
-    .map((b) => `<option value="${esc(b.id)}">${esc(b.name)} (${esc(b.appId)})</option>`)
-    .join('');
+  ensureBindingDefaults(s);
 
-  const convOptions = s.conversations
+  if (s.bots.length === 0) {
+    return `
+      <div class="section-header">
+        <div>
+          <h2>会话绑定</h2>
+          <p class="sub">先添加一个飞书机器人，即可在这里直接点选飞书群完成绑定。</p>
+        </div>
+      </div>
+      <div class="empty-box">
+        还没有可用的飞书机器人。
+        <div style="margin-top: 10px;">
+          <button class="btn btn-primary" data-action="go-create-bot">📱 扫码一键新建机器人</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const selectedBot = s.bots.find((b) => b.id === bindBotId) || s.bots[0];
+  const chatCache = feishuChatsByBot[selectedBot.id];
+  const allChats = chatCache?.chats || [];
+  const filteredChats = chatSearchQuery.trim()
+    ? allChats.filter(
+        (c) =>
+          c.name.toLowerCase().includes(chatSearchQuery.trim().toLowerCase()) ||
+          c.description.toLowerCase().includes(chatSearchQuery.trim().toLowerCase()),
+      )
+    : allChats;
+
+  const selectedChat = allChats.find((c) => c.chatId === bindChatId) || null;
+  const selectedConv = s.conversations.find((c) => c.id === bindConvId) || null;
+
+  const botOptions = s.bots
     .map(
-      (c) =>
-        `<option value="${esc(c.id)}">${esc(c.title)} [${esc(c.id.slice(0, 8))}] (${esc(c.runState.replace('RUN_STATE_', ''))})</option>`,
+      (b) =>
+        `<option value="${esc(b.id)}" ${b.id === selectedBot.id ? 'selected' : ''}>${esc(b.name)}${b.botName ? ` (${esc(b.botName)})` : ''}</option>`,
     )
     .join('');
 
+  const convOptions = s.conversations
+    .map((c, idx) => {
+      const tag =
+        s.detectedConversationId && c.id === s.detectedConversationId
+          ? '📍 当前会话 · '
+          : idx === 0
+            ? '⭐ 最近活跃 · '
+            : '';
+      return `<option value="${esc(c.id)}" ${c.id === bindConvId ? 'selected' : ''}>${tag}${esc(c.title)} [${esc(c.id.slice(0, 8))}]</option>`;
+    })
+    .join('');
+
+  const groupListHtml = chatCache?.loading
+    ? `<div class="empty-box">⏳ 正在从飞书拉取机器人「${esc(selectedBot.botName || selectedBot.name)}」所在的群列表…</div>`
+    : chatCache?.error
+      ? `<div class="empty-box">
+          <div class="error-text">拉取群列表失败：${esc(chatCache.error)}</div>
+          <div class="meta" style="margin-top:6px;">请确认该机器人已开通 <code>im:chat:readonly</code> 权限并重新刷新。</div>
+          <div style="margin-top:8px;"><button type="button" class="btn" data-action="refresh-chats">🔄 重试拉取</button></div>
+        </div>`
+      : allChats.length === 0
+        ? `<div class="empty-box">
+            <div>机器人 <strong>${esc(selectedBot.botName || selectedBot.name)}</strong> 目前还没加入任何飞书群。</div>
+            <div class="meta" style="margin-top:6px;">你可以直接点上方「➕ 一键新建飞书协作群」，或者在飞书里把机器人拉进现有群后点「🔄 刷新群列表」。</div>
+          </div>`
+        : `
+          ${
+            allChats.length > 5
+              ? `<input id="chat-search-input" class="search-input" placeholder="🔍 搜索飞书群名称…" value="${esc(chatSearchQuery)}" />`
+              : ''
+          }
+          <div class="picker-grid">
+            ${filteredChats
+              .map((c) => {
+                const isSelected = c.chatId === bindChatId;
+                const existingBind = s.bindings.find(
+                  (b) => b.botId === selectedBot.id && b.chatId === c.chatId && !b.threadId,
+                );
+                return `
+                  <button type="button" class="picker-card ${isSelected ? 'selected' : ''}" data-action="pick-chat" data-chatid="${esc(c.chatId)}">
+                    <div class="picker-title">
+                      <span>${c.chatMode === 'topic' ? '🧵' : '💬'} ${esc(c.name)}</span>
+                      ${existingBind ? '<span class="badge badge-success">已绑定</span>' : ''}
+                    </div>
+                    ${c.description ? `<div class="meta">${esc(c.description.slice(0, 60))}</div>` : ''}
+                  </button>`;
+              })
+              .join('')}
+          </div>`;
+
+  const threadKey = `${selectedBot.id}:${bindChatId}`;
+  const threadCache = feishuThreadsByChat[threadKey];
+  const threadPickerHtml =
+    bindChatId && bindScope === 'thread'
+      ? `
+        <div class="sub-box">
+          <div class="card-row" style="margin-bottom:8px;">
+            <span class="meta"><strong>选择要绑定的话题（自动拉取群内最近消息/话题）：</strong></span>
+            <button type="button" class="btn btn-sm" data-action="refresh-threads">🔄 刷新话题</button>
+          </div>
+          ${
+            threadCache?.loading
+              ? `<div class="meta">⏳ 正在拉取群内话题…</div>`
+              : threadCache?.error
+                ? `<div class="error-text">拉取话题失败：${esc(threadCache.error)}</div>`
+                : (threadCache?.threads || []).length === 0
+                  ? `<div class="meta">该群暂无历史消息，可先在飞书群里发一条话题消息后点刷新，或选择「绑定整个群」。</div>`
+                  : `<div class="picker-grid">
+                      ${(threadCache?.threads || [])
+                        .map(
+                          (t) => `
+                        <button type="button" class="picker-card ${bindThreadId === t.threadId ? 'selected' : ''}" data-action="pick-thread" data-threadid="${esc(t.threadId)}">
+                          <div class="picker-title">🧵 ${esc(t.preview)}</div>
+                          <div class="meta"><code>${esc(t.threadId.slice(0, 14))}</code></div>
+                        </button>`,
+                        )
+                        .join('')}
+                    </div>`
+          }
+        </div>`
+      : '';
+
+  const createGroupHtml = showCreateGroupBox
+    ? `
+      <form id="create-chat-form" class="sub-box grid-form">
+        <div class="card-title" style="font-size: 13px;">➕ 一键在飞书新建协作群（自动拉入机器人与 Owner）</div>
+        <div class="grid-2">
+          <input name="groupName" required placeholder="群名称，例如：Antigravity 协作群" value="${esc(selectedConv ? `AGY · ${selectedConv.title.slice(0, 20)}` : 'Antigravity 协作群')}" />
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" ${creatingGroup ? 'disabled' : ''}>${creatingGroup ? '创建中…' : '创建并选中'}</button>
+            <button type="button" class="btn" data-action="toggle-create-group">取消</button>
+          </div>
+        </div>
+      </form>`
+    : '';
+
   const rows =
     s.bindings.length === 0
-      ? `<div class="empty-box">暂无会话绑定。你可以在下方绑定本机已有 Antigravity 会话，或在飞书群内 @机器人 发送 <code>/new</code> 自动创建。</div>`
+      ? `<div class="empty-box">还没有已保存的绑定记录。在上方选好会话和飞书群，点「确认绑定」即可生效。</div>`
       : s.bindings
           .map((b) => {
             const botName = s.bots.find((x) => x.id === b.botId)?.name || b.botId;
+            const convTitle =
+              s.conversations.find((c) => c.id === b.conversationId)?.title ||
+              b.conversationId.slice(0, 8);
+            const chatName =
+              feishuChatsByBot[b.botId]?.chats.find((c) => c.chatId === b.chatId)?.name ||
+              b.title ||
+              b.chatId;
             return `
               <div class="card">
                 <div class="card-row">
                   <div>
                     <div class="card-title">
-                      ${b.threadId ? '🧵 话题级绑定' : '💬 群级绑定'} · ${esc(b.title || b.conversationId.slice(0, 8))}
+                      ${b.threadId ? '🧵' : '💬'} ${esc(chatName)} ↔ ${esc(convTitle)}
                     </div>
                     <div class="meta">
-                      机器人: <strong>${esc(botName)}</strong> · Chat ID: <code>${esc(b.chatId)}</code>
-                      ${b.threadId ? ` · Thread ID: <code>${esc(b.threadId)}</code>` : ''}
-                    </div>
-                    <div class="meta">
-                      Antigravity 会话: <code>${esc(b.conversationId)}</code> · 桌面端双向同步: <strong>${b.bidirectionalSync ? '开启' : '关闭'}</strong> · 触发方式: <code>${b.triggerMode === 'mention' ? '仅 @ 触发' : '全部消息'}</code>
+                      机器人: <strong>${esc(botName)}</strong> · 会话: <code>${esc(b.conversationId.slice(0, 8))}</code>
+                      ${b.threadId ? ` · 话题: <code>${esc(b.threadId.slice(0, 12))}</code>` : ' · 群级绑定'}
+                      · 双向同步: <strong>${b.bidirectionalSync ? '开启' : '关闭'}</strong>
                     </div>
                   </div>
                   <div class="actions">
@@ -463,67 +696,118 @@ function renderBindingsTab(s: DashboardState): string {
           })
           .join('');
 
+  const canSubmitVisual =
+    Boolean(selectedBot?.id) &&
+    Boolean(bindConvId) &&
+    Boolean(bindChatId) &&
+    (bindScope === 'chat' || Boolean(bindThreadId));
+
   return `
     <div class="section-header">
       <div>
-        <h2>混合模式会话绑定</h2>
-        <p class="sub">话题级绑定优先于群级绑定；支持把本机已有的 Antigravity 会话直接挂载到飞书群。</p>
+        <h2>${isInConversationPane ? '📌 绑定当前会话到飞书' : '🔗 会话绑定（免填 ID）'}</h2>
+        <p class="sub">${
+          isInConversationPane
+            ? '你正在对话侧边栏中——直接点选飞书群，一键把当前 Antigravity 会话共享给团队协作。'
+            : '自动拉取机器人所在的飞书群和本机 Antigravity 会话，直接点选即可完成绑定。'
+        }</p>
       </div>
     </div>
+
     <div class="card form-card">
-      <div class="card-title" style="margin-bottom: 10px;">绑定飞书群/话题到 Antigravity 会话</div>
-      <form id="binding-form" class="grid-form">
+      <div class="grid-form">
         <div class="grid-2">
           <label>
-            <span>选择机器人</span>
-            <select name="botId" required>${botOptions || '<option value="">请先创建机器人</option>'}</select>
+            <span>1. 选择 Antigravity 会话</span>
+            <select id="visual-conv-select">${convOptions || '<option value="">暂无本地会话</option>'}</select>
           </label>
           <label>
-            <span>选择本机 Antigravity 会话</span>
-            <select name="conversationSelect" id="conv-select">
-              <option value="">-- 手动填写或从列表选择 --</option>
-              ${convOptions}
-            </select>
+            <span>2. 选择飞书机器人</span>
+            <select id="visual-bot-select">${botOptions}</select>
           </label>
         </div>
-        <div class="grid-2">
-          <label>
-            <span>Antigravity Conversation ID</span>
-            <input name="conversationId" id="conv-id-input" required placeholder="UUID，可从上方下拉选择自动填入" />
-          </label>
-          <label>
-            <span>备注标题（可选）</span>
-            <input name="title" placeholder="例如：核心后端重构协作会话" />
-          </label>
+
+        <div>
+          <div class="card-row" style="margin-bottom: 8px;">
+            <span class="meta" style="color: var(--color-text-primary, #1f2328); font-weight: 600;">3. 选择飞书群聊（自动获取）</span>
+            <div class="actions">
+              <button type="button" class="btn btn-sm" data-action="refresh-chats">🔄 刷新群列表</button>
+              <button type="button" class="btn btn-sm" data-action="toggle-create-group">➕ 一键新建飞书协作群</button>
+            </div>
+          </div>
+          ${createGroupHtml}
+          ${groupListHtml}
         </div>
-        <div class="grid-2">
-          <label>
-            <span>飞书群 Chat ID (oc_xxx)</span>
-            <input name="chatId" required placeholder="oc_xxxxxxxxxxxx" />
-          </label>
-          <label>
-            <span>飞书话题 Thread ID（留空则为群级绑定）</span>
-            <input name="threadId" placeholder="可选：om_xxx 或 omt_xxx" />
-          </label>
-        </div>
-        <div class="grid-2">
-          <label class="checkbox-row">
-            <input type="checkbox" name="bidirectionalSync" checked />
-            <span>默认开启桌面端双向同步</span>
-          </label>
-          <label>
-            <span>触发方式</span>
-            <select name="triggerMode">
-              <option value="mention" selected>仅 @机器人 触发（推荐）</option>
-              <option value="all">无需 @ 直接触发</option>
-            </select>
-          </label>
-        </div>
+
+        ${
+          bindChatId
+            ? `
+          <div class="mode-switch" style="margin-bottom: 2px;">
+            <button type="button" class="tab ${bindScope === 'chat' ? 'active' : ''}" data-action="bind-scope-chat">💬 绑定整个群（推荐）</button>
+            <button type="button" class="tab ${bindScope === 'thread' ? 'active' : ''}" data-action="bind-scope-thread">🧵 仅绑定群内某个话题</button>
+          </div>
+          ${threadPickerHtml}
+          <div class="grid-2">
+            <label class="checkbox-row">
+              <input type="checkbox" id="visual-sync-check" ${bindSync ? 'checked' : ''} />
+              <span>开启桌面端双向同步（默认）</span>
+            </label>
+            <label>
+              <span>触发方式</span>
+              <select id="visual-trigger-select">
+                <option value="mention" ${bindTrigger === 'mention' ? 'selected' : ''}>仅 @机器人 触发（推荐）</option>
+                <option value="all" ${bindTrigger === 'all' ? 'selected' : ''}>无需 @ 直接触发</option>
+              </select>
+            </label>
+          </div>`
+            : ''
+        }
+
         <div class="actions">
-          <button type="submit" class="btn btn-primary" ${s.bots.length === 0 ? 'disabled' : ''}>保存绑定</button>
+          <button type="button" class="btn btn-primary" data-action="save-visual-binding" ${canSubmitVisual ? '' : 'disabled'}>
+            ${
+              selectedChat
+                ? `🔗 确认绑定到「${esc(selectedChat.name)}」${bindScope === 'thread' ? '（话题）' : ''}`
+                : '请先在上方选择一个飞书群'
+            }
+          </button>
         </div>
-      </form>
+
+        <details class="guide-box" style="margin-top: 4px; margin-bottom: 0;">
+          <summary>🛠️ 高级：手动填写 Chat ID / 会话 UUID（备用）</summary>
+          <form id="binding-form" class="grid-form" style="margin-top: 8px;">
+            <input type="hidden" name="botId" value="${esc(selectedBot.id)}" />
+            <div class="grid-2">
+              <label>
+                <span>Antigravity Conversation ID</span>
+                <input name="conversationId" required value="${esc(bindConvId)}" placeholder="会话 UUID" />
+              </label>
+              <label>
+                <span>飞书 Chat ID (oc_xxx)</span>
+                <input name="chatId" required value="${esc(bindChatId)}" placeholder="oc_xxxxxxxxxxxx" />
+              </label>
+            </div>
+            <div class="grid-2">
+              <label>
+                <span>飞书 Thread ID（可选）</span>
+                <input name="threadId" value="${esc(bindThreadId)}" placeholder="留空则为群级绑定" />
+              </label>
+              <label>
+                <span>备注标题（可选）</span>
+                <input name="title" placeholder="例如：核心后端协作群" />
+              </label>
+            </div>
+            <input type="hidden" name="bidirectionalSync" value="on" />
+            <input type="hidden" name="triggerMode" value="mention" />
+            <div class="actions">
+              <button type="submit" class="btn">保存手动绑定</button>
+            </div>
+          </form>
+        </details>
+      </div>
     </div>
+
+    <h3 style="margin-top: 16px;">已绑定列表（${s.bindings.length}）</h3>
     ${rows}
   `;
 }
@@ -742,6 +1026,10 @@ function bindDomEvents(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
     btn.onclick = () => {
       currentTab = btn.dataset.tab as typeof currentTab;
+      if (currentTab === 'bindings' && state) {
+        ensureBindingDefaults(state);
+        if (bindBotId) void loadFeishuChats(bindBotId);
+      }
       render();
     };
   });
@@ -751,6 +1039,56 @@ function bindDomEvents(): void {
       const action = btn.dataset.action;
       if (action === 'refresh') {
         await refresh();
+        if (currentTab === 'bindings' && bindBotId) {
+          void loadFeishuChats(bindBotId, true);
+        }
+      } else if (action === 'go-create-bot') {
+        currentTab = 'bots';
+        showBotWizard = true;
+        wizardMode = 'qr';
+        render();
+      } else if (action === 'refresh-chats' && bindBotId) {
+        void loadFeishuChats(bindBotId, true);
+      } else if (action === 'toggle-create-group') {
+        showCreateGroupBox = !showCreateGroupBox;
+        render();
+      } else if (action === 'pick-chat') {
+        bindChatId = btn.dataset.chatid || '';
+        bindThreadId = '';
+        render();
+        if (bindScope === 'thread' && bindBotId && bindChatId) {
+          void loadFeishuThreads(bindBotId, bindChatId);
+        }
+      } else if (action === 'bind-scope-chat') {
+        bindScope = 'chat';
+        bindThreadId = '';
+        render();
+      } else if (action === 'bind-scope-thread') {
+        bindScope = 'thread';
+        render();
+        if (bindBotId && bindChatId) {
+          void loadFeishuThreads(bindBotId, bindChatId);
+        }
+      } else if (action === 'refresh-threads' && bindBotId && bindChatId) {
+        void loadFeishuThreads(bindBotId, bindChatId, true);
+      } else if (action === 'pick-thread') {
+        bindThreadId = btn.dataset.threadid || '';
+        render();
+      } else if (action === 'save-visual-binding' && state) {
+        const chatObj = feishuChatsByBot[bindBotId]?.chats.find((c) => c.chatId === bindChatId);
+        const next = await callTool<DashboardState>('app_save_binding', {
+          botId: bindBotId,
+          chatId: bindChatId,
+          threadId: bindScope === 'thread' ? bindThreadId || undefined : undefined,
+          conversationId: bindConvId,
+          title: chatObj?.name || undefined,
+          bidirectionalSync: bindSync,
+          triggerMode: bindTrigger,
+        });
+        if (next) {
+          state = next;
+          showToast(`🎉 已绑定到「${chatObj?.name || bindChatId}」`, 'success');
+        }
       } else if (action === 'open-bot-wizard') {
         editingBotId = null;
         showBotWizard = true;
@@ -921,11 +1259,82 @@ function bindDomEvents(): void {
     };
   });
 
-  const convSelect = document.getElementById('conv-select') as HTMLSelectElement | null;
-  const convInput = document.getElementById('conv-id-input') as HTMLInputElement | null;
-  if (convSelect && convInput) {
-    convSelect.onchange = () => {
-      if (convSelect.value) convInput.value = convSelect.value;
+  const visualConvSelect = document.getElementById('visual-conv-select') as HTMLSelectElement | null;
+  if (visualConvSelect) {
+    visualConvSelect.onchange = () => {
+      bindConvId = visualConvSelect.value;
+      render();
+    };
+  }
+
+  const visualBotSelect = document.getElementById('visual-bot-select') as HTMLSelectElement | null;
+  if (visualBotSelect) {
+    visualBotSelect.onchange = () => {
+      bindBotId = visualBotSelect.value;
+      bindChatId = '';
+      bindThreadId = '';
+      render();
+      void loadFeishuChats(bindBotId);
+    };
+  }
+
+  const chatSearchInput = document.getElementById('chat-search-input') as HTMLInputElement | null;
+  if (chatSearchInput) {
+    chatSearchInput.oninput = () => {
+      chatSearchQuery = chatSearchInput.value;
+      render();
+      const el = document.getElementById('chat-search-input') as HTMLInputElement | null;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    };
+  }
+
+  const visualSyncCheck = document.getElementById('visual-sync-check') as HTMLInputElement | null;
+  if (visualSyncCheck) {
+    visualSyncCheck.onchange = () => {
+      bindSync = visualSyncCheck.checked;
+    };
+  }
+
+  const visualTriggerSelect = document.getElementById('visual-trigger-select') as HTMLSelectElement | null;
+  if (visualTriggerSelect) {
+    visualTriggerSelect.onchange = () => {
+      bindTrigger = visualTriggerSelect.value === 'all' ? 'all' : 'mention';
+    };
+  }
+
+  const createChatForm = document.getElementById('create-chat-form') as HTMLFormElement | null;
+  if (createChatForm) {
+    createChatForm.onsubmit = async (e) => {
+      e.preventDefault();
+      if (creatingGroup || !bindBotId) return;
+      const fd = new FormData(createChatForm);
+      const groupName = String(fd.get('groupName') || '').trim();
+      if (!groupName) return;
+      creatingGroup = true;
+      render();
+      const res = await callTool<{ ok: boolean; chat?: FeishuChatItem; error?: string }>(
+        'app_create_feishu_chat',
+        { botId: bindBotId, name: groupName },
+      );
+      creatingGroup = false;
+      if (res?.ok && res.chat) {
+        const existing = feishuChatsByBot[bindBotId]?.chats || [];
+        feishuChatsByBot[bindBotId] = {
+          loading: false,
+          loaded: true,
+          chats: [res.chat, ...existing.filter((c) => c.chatId !== res.chat!.chatId)],
+        };
+        bindChatId = res.chat.chatId;
+        bindScope = 'chat';
+        showCreateGroupBox = false;
+        showToast(`✅ 已创建飞书群「${res.chat.name}」并自动选中`, 'success');
+      } else {
+        showToast(`创建群失败：${res?.error || '请确认机器人具备建群权限，或手动在飞书建群拉入机器人后刷新'}`, 'error');
+        render();
+      }
     };
   }
 
@@ -1031,11 +1440,15 @@ function bindDomEvents(): void {
 app.ontoolresult = (result) => {
   if (result.structuredContent) {
     state = result.structuredContent as unknown as DashboardState;
+    ensureBindingDefaults(state);
     if (
       state.initialTab &&
       ['bots', 'bindings', 'permissions', 'queue'].includes(state.initialTab)
     ) {
       currentTab = state.initialTab as typeof currentTab;
+    } else if (isInConversationPane && state.bots.length > 0) {
+      // When opened from inside an Antigravity conversation side pane, jump straight to Binding!
+      currentTab = 'bindings';
     }
     if (state.startQrCreate) {
       currentTab = 'bots';
@@ -1043,6 +1456,9 @@ app.ontoolresult = (result) => {
       wizardMode = 'qr';
     }
     render();
+    if (currentTab === 'bindings' && bindBotId) {
+      void loadFeishuChats(bindBotId);
+    }
   }
 };
 
@@ -1054,11 +1470,26 @@ app.onhostcontextchanged = (ctx) => {
 async function boot(): Promise<void> {
   render();
   await app.connect();
+  const caps = app.getHostCapabilities();
+  isInConversationPane = Boolean(caps?.message);
   const ctx = app.getHostContext();
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
   if (!state) {
     await refresh();
+    const loaded = state as DashboardState | null;
+    if (loaded) {
+      ensureBindingDefaults(loaded);
+      if (isInConversationPane && loaded.bots.length > 0) {
+        currentTab = 'bindings';
+        render();
+        if (bindBotId) void loadFeishuChats(bindBotId);
+      }
+    }
+  } else if (isInConversationPane && state.bots.length > 0 && !state.initialTab) {
+    currentTab = 'bindings';
+    render();
+    if (bindBotId) void loadFeishuChats(bindBotId);
   }
 }
 
