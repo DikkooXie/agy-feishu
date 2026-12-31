@@ -13,6 +13,7 @@ import {
   FEISHU_EVENTS_REQUIRED,
   FEISHU_PERMISSIONS_IMPORT_JSON,
   FEISHU_SETUP_STEPS,
+  getFeishuConsoleUrls,
 } from '../shared/feishu-permissions.js';
 import {
   beginFeishuQrRegistration,
@@ -114,6 +115,7 @@ async function buildDashboardSnapshot(db: AgyFeishuDB, agy: AntigravityClient) {
     ...b,
     hasSecret: Boolean(loadSecret(b.secretKey)),
     maskedSecret: maskSecret(loadSecret(b.secretKey)),
+    consoleUrls: getFeishuConsoleUrls(b.appId, b.domain),
   }));
 
   return {
@@ -224,6 +226,46 @@ async function main(): Promise<void> {
           initialTab: args.tab || null,
           startQrCreate: Boolean(args.startQrCreate),
           detectedConversationId,
+          compact: false,
+          ...snapshot,
+        },
+      };
+    },
+  );
+
+  server.registerTool(
+    'feishu_quick_actions',
+    {
+      title: 'Feishu Quick Actions Card',
+      description:
+        'Render a compact inline quick-action card directly inside the conversation to bind the current session to a Feishu group and jump straight to Feishu Open Platform settings (permissions, events, publish).',
+      inputSchema: {
+        conversationId: z.string().optional(),
+      },
+      _meta: {
+        ui: { resourceUri: APP_URI },
+      },
+    },
+    async (args, extra) => {
+      const snapshot = await buildDashboardSnapshot(db, agy);
+      const metaObj = (extra?._meta || {}) as Record<string, unknown>;
+      const detectedConversationId =
+        args.conversationId?.trim() ||
+        (typeof metaObj.conversationId === 'string' ? metaObj.conversationId : '') ||
+        process.env.ANTIGRAVITY_CONVERSATION_ID ||
+        null;
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Rendered inline agy-feishu quick actions card (bots=${snapshot.bots.length}, bindings=${snapshot.bindings.length}).`,
+          },
+        ],
+        structuredContent: {
+          initialTab: snapshot.bots.length > 0 ? 'bindings' : 'bots',
+          detectedConversationId,
+          compact: true,
           ...snapshot,
         },
       };

@@ -12,6 +12,7 @@ import {
 } from '../src/daemon/rbac.js';
 import { extractLatestTurn } from '../src/daemon/transcript.js';
 import { AgyFeishuDB } from '../src/shared/db.js';
+import { getFeishuConsoleUrls } from '../src/shared/feishu-permissions.js';
 import {
   beginFeishuQrRegistration,
   pollFeishuQrRegistration,
@@ -379,5 +380,15 @@ describe('Model Inheritance for Mounted Conversations', () => {
     expect(sentCalls).toHaveLength(1);
     expect(sentCalls[0].conversationId).toBe('conv-mounted-pro');
     expect(sentCalls[0].model).toBeUndefined();
+  });
+
+  it('builds exact Feishu and Lark Open Platform console shortcut URLs for a bot appId', () => {
+    const feishu = getFeishuConsoleUrls('cli_abc123', 'feishu');
+    expect(feishu.permissions).toBe('https://open.feishu.cn/app/cli_abc123/auth');
+    expect(feishu.events).toBe('https://open.feishu.cn/app/cli_abc123/event');
+    expect(feishu.versions).toBe('https://open.feishu.cn/app/cli_abc123/version');
+
+    const lark = getFeishuConsoleUrls('cli_xyz789', 'lark');
+    expect(lark.baseInfo).toBe('https://open.larksuite.com/app/cli_xyz789/baseinfo');
   });
 });

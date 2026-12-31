@@ -37,3 +37,36 @@ export const FEISHU_SETUP_STEPS = [
   '4. 订阅事件 `im.message.receive_v1`，并在「回调配置」中同样选择长连接、添加回调 `card.action.trigger`。',
   '5. 在「版本管理与发布」中创建并发布一个版本，然后将「凭证与基础信息」中的 App ID 与 App Secret 填入下方表单。',
 ];
+
+export interface FeishuConsoleUrls {
+  home: string;
+  baseInfo: string;
+  permissions: string;
+  events: string;
+  versions: string;
+}
+
+export function getFeishuConsoleUrls(
+  appId?: string | null,
+  domain: 'feishu' | 'lark' = 'feishu',
+): FeishuConsoleUrls {
+  const host = domain === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn';
+  const home = `${host}/app`;
+  if (!appId) {
+    return {
+      home,
+      baseInfo: home,
+      permissions: home,
+      events: home,
+      versions: home,
+    };
+  }
+  const base = `${host}/app/${encodeURIComponent(appId)}`;
+  return {
+    home,
+    baseInfo: `${base}/baseinfo`,
+    permissions: `${base}/auth`,
+    events: `${base}/event`,
+    versions: `${base}/version`,
+  };
+}
