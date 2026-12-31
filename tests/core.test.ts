@@ -228,8 +228,8 @@ describe('Transcript Parser, Message Parser & Cards', () => {
     expect(parsed.text).toBe('给 @Alice 开协作者权限');
   });
 
-  it('builds valid interactive cards for streaming and Q&A with readable user mentions and session titles', () => {
-    const streamCard = buildStreamingCard({
+  it('builds lightweight conversational cards for streaming/done and Q&A', () => {
+    const runningCard = buildStreamingCard({
       status: 'running',
       botId: 'b1',
       bindingId: 'bind1',
@@ -241,11 +241,20 @@ describe('Transcript Parser, Message Parser & Cards', () => {
       toolSteps: ['`read_file`: index.ts'],
       queueCount: 2,
     });
-    expect(streamCard.schema).toBe('2.0');
-    const serialized = JSON.stringify(streamCard);
-    expect(serialized).toContain('<at id=ou_5286fddcfd0a6b4fcd17a1bd0c11499a></at>');
-    expect(serialized).toContain('会话：飞书插件开发会话');
-    expect(serialized).not.toContain('`12345678`');
+    expect(runningCard.schema).toBe('2.0');
+    expect(runningCard.header).toBeUndefined();
+
+    const doneCard = buildStreamingCard({
+      status: 'done',
+      botId: 'b1',
+      bindingId: 'bind1',
+      conversationId: '12345678-1234-1234-1234-1234567890ab',
+      senderName: 'Alice',
+      bodyMarkdown: '搞定了，已经修好。',
+    });
+    expect(doneCard.header).toBeUndefined();
+    const doneBody = (doneCard.body as { elements: unknown[] }).elements;
+    expect(doneBody).toHaveLength(1);
 
     const qCard = buildQuestionCard({
       questionId: 'ask_1',

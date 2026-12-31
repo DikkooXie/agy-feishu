@@ -1193,6 +1193,24 @@ export class DaemonController {
           note,
         });
         this.streamers.delete(convId);
+      } else if (turn.cardMessageId && turn.botId && turn.bindingId && payload.transcriptPath) {
+        // Fallback if the daemon restarted mid-turn: patch the existing Feishu card from SQLite state
+        const snapshot = extractLatestTurn(payload.transcriptPath);
+        if (snapshot) {
+          const card = buildStreamingCard({
+            status,
+            botId: turn.botId,
+            bindingId: turn.bindingId,
+            conversationId: convId,
+            senderName: turn.initiatorName || '',
+            senderOpenId: turn.initiatorOpenId,
+            bodyMarkdown: snapshot.assistantText,
+            toolSteps: snapshot.toolSteps,
+            queueCount: this.db.listPendingQueue(convId).length,
+            note,
+          });
+          await this.pool.patchCard(turn.botId, turn.cardMessageId, card).catch(() => undefined);
+        }
       }
 
       if (turn.queueItemId) {

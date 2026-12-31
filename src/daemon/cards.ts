@@ -37,27 +37,44 @@ export interface StreamingCardOptions {
 }
 
 export function buildStreamingCard(opts: StreamingCardOptions): Record<string, unknown> {
-  const statusMap = {
-    running: { title: '🟡 Antigravity 执行中…', template: 'blue' },
-    done: { title: '✅ Antigravity 已完成', template: 'green' },
-    interrupted: { title: '🛑 任务已中止', template: 'orange' },
-    error: { title: '❌ 执行异常', template: 'red' },
-  } as const;
-
-  const meta = statusMap[opts.status];
-  const { text } = truncateMarkdown(opts.bodyMarkdown || (opts.status === 'running' ? '_正在思考与分析中…_' : '_（无文本回复）_'));
+  const { text } = truncateMarkdown(
+    opts.bodyMarkdown || (opts.status === 'running' ? '_思考中…_' : '_（无文本回复）_'),
+  );
 
   const elements: Record<string, unknown>[] = [];
+
+  if (opts.status === 'running') {
+    const latestTool =
+      opts.toolSteps && opts.toolSteps.length > 0
+        ? opts.toolSteps[opts.toolSteps.length - 1]
+        : null;
+    const statusLine = latestTool
+      ? `⚙️ 正在执行：${latestTool}`
+      : '⏳ 思考中…';
+    const queueSuffix =
+      typeof opts.queueCount === 'number' && opts.queueCount > 0
+        ? ` · 排队 ${opts.queueCount}`
+        : '';
+    elements.push({
+      tag: 'markdown',
+      content: `<font color='grey'>${statusLine}${queueSuffix}</font>`,
+    });
+  }
+
+  elements.push({
+    tag: 'markdown',
+    content: text,
+  });
 
   if (opts.toolSteps && opts.toolSteps.length > 0) {
     const recentSteps = opts.toolSteps.slice(-12).map((s) => `- ${s}`).join('\n');
     elements.push({
       tag: 'collapsible_panel',
-      expanded: opts.status === 'running',
+      expanded: false,
       header: {
         title: {
           tag: 'plain_text',
-          content: `⚙️ 执行步骤（${opts.toolSteps.length} 步）`,
+          content: `执行过程（${opts.toolSteps.length} 步）`,
         },
       },
       border: { color: 'grey' },
@@ -70,30 +87,13 @@ export function buildStreamingCard(opts: StreamingCardOptions): Record<string, u
     });
   }
 
-  elements.push({
-    tag: 'markdown',
-    content: text,
-  });
-
   if (opts.note) {
+    const prefix = opts.status === 'error' ? '❌ ' : opts.status === 'interrupted' ? '🛑 ' : '';
     elements.push({
       tag: 'markdown',
-      content: `> ${opts.note}`,
+      content: `<font color='grey'>${prefix}${opts.note}</font>`,
     });
   }
-
-  const userLabel = formatFeishuUserLabel(opts.senderName, opts.senderOpenId);
-  const convLabel = opts.conversationTitle?.trim() || '当前会话';
-  const footerParts = [`发起人：${userLabel}`, `会话：${convLabel}`];
-  if (typeof opts.queueCount === 'number' && opts.queueCount > 0) {
-    footerParts.push(`队列待处理：${opts.queueCount}`);
-  }
-
-  elements.push({ tag: 'hr' });
-  elements.push({
-    tag: 'markdown',
-    content: `<font color='grey'>${footerParts.join(' · ')}</font>`,
-  });
 
   if (opts.status === 'running') {
     elements.push({
@@ -106,8 +106,9 @@ export function buildStreamingCard(opts: StreamingCardOptions): Record<string, u
           elements: [
             {
               tag: 'button',
-              text: { tag: 'plain_text', content: '🛑 打断当前任务' },
+              text: { tag: 'plain_text', content: '打断当前' },
               type: 'default',
+              size: 'small',
               value: {
                 action: 'interrupt',
                 botId: opts.botId,
@@ -123,8 +124,9 @@ export function buildStreamingCard(opts: StreamingCardOptions): Record<string, u
           elements: [
             {
               tag: 'button',
-              text: { tag: 'plain_text', content: '⛔ 终止并清空队列' },
+              text: { tag: 'plain_text', content: '终止并清空' },
               type: 'danger',
+              size: 'small',
               value: {
                 action: 'abort_and_clear',
                 botId: opts.botId,
@@ -143,13 +145,6 @@ export function buildStreamingCard(opts: StreamingCardOptions): Record<string, u
     config: {
       wide_screen_mode: true,
       update_multi: true,
-    },
-    header: {
-      template: meta.template,
-      title: {
-        tag: 'plain_text',
-        content: meta.title,
-      },
     },
     body: {
       elements,
@@ -329,31 +324,20 @@ export function buildDesktopSyncCard(opts: {
 }): Record<string, unknown> {
   const { text } = truncateMarkdown(opts.assistantReply || '_（无文本输出）_');
   const promptPreview =
-    opts.userPrompt.length > 500 ? `${opts.userPrompt.slice(0, 500)}…` : opts.userPrompt;
-  const convLabel = opts.conversationTitle?.trim() || '当前会话';
+    opts.userPrompt.length > 300 ? `${opts.userPrompt.slice(0, 300)}…` : opts.userPrompt;
 
   return {
     schema: '2.0',
     config: { wide_screen_mode: true, update_multi: true },
-    header: {
-      template: 'purple',
-      title: { tag: 'plain_text', content: '💻 桌面端对话同步' },
-    },
     body: {
       elements: [
         {
           tag: 'markdown',
-          content: `**桌面端输入：**\n> ${promptPreview.replace(/\n/g, '\n> ')}`,
+          content: `<font color='grey'>💻 桌面端对话同步</font>\n> ${promptPreview.replace(/\n/g, '\n> ')}`,
         },
-        { tag: 'hr' },
         {
           tag: 'markdown',
           content: text,
-        },
-        { tag: 'hr' },
-        {
-          tag: 'markdown',
-          content: `<font color='grey'>会话：${convLabel} · 桌面端双向同步</font>`,
         },
       ],
     },
