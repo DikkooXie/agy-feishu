@@ -14,6 +14,23 @@ export type QuestionStatus = 'pending' | 'answered' | 'timeout' | 'cancelled';
 
 export type ControlIntent = 'QUEUE' | 'INTERRUPT' | 'ABORT_AND_CLEAR';
 
+export type ChatRoutingMode = 'router' | 'pinned';
+
+export interface PendingRouteRecord {
+  id: string;
+  botId: string;
+  chatId: string;
+  messageId: string;
+  senderOpenId: string;
+  senderName: string;
+  content: string;
+  mentions: MentionInfo[];
+  attachments: AttachmentInfo[];
+  cardMessageId: string | null;
+  status: 'pending' | 'routed' | 'expired';
+  createdAt: string;
+}
+
 export interface BotRecord {
   id: string;
   name: string;

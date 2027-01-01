@@ -1,5 +1,6 @@
 import * as lark from '@larksuiteoapi/node-sdk';
 import type { AgyFeishuDB } from '../shared/db.js';
+import { syncBotSlashCommands } from '../shared/feishu-slash-commands.js';
 import { loadSecret } from '../shared/keychain.js';
 import type { BotRecord } from '../shared/types.js';
 
@@ -342,6 +343,8 @@ export class BotPool {
         userNameCache: new Map(),
       });
       this.db.updateBot(rec.id, { status: 'connected', lastError: null });
+      // Best-effort sync of native Feishu `/` slash command autocomplete menu
+      void syncBotSlashCommands(client).catch(() => undefined);
     } catch (err) {
       this.db.updateBot(rec.id, {
         status: 'error',
@@ -369,15 +372,15 @@ export class BotPool {
     }
   }
 
-  async sendCard(opts: {
+  async sendCardWithMeta(opts: {
     botId: string;
     chatId: string;
     replyToMessageId?: string | null;
     replyInThread?: boolean;
     card: Record<string, unknown>;
-  }): Promise<string | null> {
+  }): Promise<{ messageId: string | null; threadId: string | null }> {
     const client = this.getClient(opts.botId);
-    if (!client) return null;
+    if (!client) return { messageId: null, threadId: null };
 
     if (opts.replyToMessageId) {
       const resp = await client.im.message.reply({
@@ -388,7 +391,10 @@ export class BotPool {
           reply_in_thread: Boolean(opts.replyInThread),
         },
       });
-      return resp.data?.message_id ?? null;
+      return {
+        messageId: resp.data?.message_id ?? null,
+        threadId: (resp.data as { thread_id?: string } | undefined)?.thread_id ?? null,
+      };
     }
 
     const resp = await client.im.message.create({
@@ -399,7 +405,21 @@ export class BotPool {
         content: JSON.stringify(opts.card),
       },
     });
-    return resp.data?.message_id ?? null;
+    return {
+      messageId: resp.data?.message_id ?? null,
+      threadId: (resp.data as { thread_id?: string } | undefined)?.thread_id ?? null,
+    };
+  }
+
+  async sendCard(opts: {
+    botId: string;
+    chatId: string;
+    replyToMessageId?: string | null;
+    replyInThread?: boolean;
+    card: Record<string, unknown>;
+  }): Promise<string | null> {
+    const res = await this.sendCardWithMeta(opts);
+    return res.messageId;
   }
 
   async patchCard(botId: string, messageId: string, card: Record<string, unknown>): Promise<void> {

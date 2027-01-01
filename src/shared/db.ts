@@ -8,9 +8,11 @@ import type {
   BindingRecord,
   BotRecord,
   BotStatus,
+  ChatRoutingMode,
   InterruptMode,
   MentionInfo,
   PendingQuestionRecord,
+  PendingRouteRecord,
   PermissionRecord,
   QuestionAnswer,
   QuestionSpec,
@@ -180,6 +182,29 @@ export class AgyFeishuDB {
 
       CREATE TABLE IF NOT EXISTS processed_events (
         event_id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS chat_settings (
+        bot_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        routing_mode TEXT NOT NULL DEFAULT 'router',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (bot_id, chat_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS pending_routes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        sender_open_id TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        content TEXT NOT NULL,
+        mentions_json TEXT NOT NULL DEFAULT '[]',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        card_message_id TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
         created_at TEXT NOT NULL
       );
     `);
@@ -401,6 +426,109 @@ export class AgyFeishuDB {
       .prepare('SELECT * FROM bindings WHERE conversation_id = ? ORDER BY updated_at DESC')
       .all(conversationId) as Record<string, unknown>[];
     return rows.map((r) => this.mapBinding(r));
+  }
+
+  listBindingsByChat(botId: string, chatId: string): BindingRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM bindings WHERE bot_id = ? AND chat_id = ? ORDER BY updated_at DESC')
+      .all(botId, chatId) as Record<string, unknown>[];
+    return rows.map((r) => this.mapBinding(r));
+  }
+
+  deleteBindingsByConversation(conversationId: string): number {
+    const res = this.db.prepare('DELETE FROM bindings WHERE conversation_id = ?').run(conversationId);
+    return Number(res.changes);
+  }
+
+  // ---- Chat Routing Mode ----
+  getChatRoutingMode(botId: string, chatId: string): ChatRoutingMode {
+    const row = this.db
+      .prepare('SELECT routing_mode FROM chat_settings WHERE bot_id = ? AND chat_id = ?')
+      .get(botId, chatId) as { routing_mode?: string } | undefined;
+    return row?.routing_mode === 'pinned' ? 'pinned' : 'router';
+  }
+
+  setChatRoutingMode(botId: string, chatId: string, mode: ChatRoutingMode): void {
+    this.db
+      .prepare(
+        `INSERT INTO chat_settings (bot_id, chat_id, routing_mode, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(bot_id, chat_id) DO UPDATE SET routing_mode = excluded.routing_mode, updated_at = excluded.updated_at`,
+      )
+      .run(botId, chatId, mode, nowIso());
+  }
+
+  // ---- Pending Routes ----
+  private mapPendingRoute(row: Record<string, unknown>): PendingRouteRecord {
+    return {
+      id: String(row.id),
+      botId: String(row.bot_id),
+      chatId: String(row.chat_id),
+      messageId: String(row.message_id),
+      senderOpenId: String(row.sender_open_id),
+      senderName: String(row.sender_name),
+      content: String(row.content),
+      mentions: parseJson<MentionInfo[]>(row.mentions_json, []),
+      attachments: parseJson<AttachmentInfo[]>(row.attachments_json, []),
+      cardMessageId: row.card_message_id ? String(row.card_message_id) : null,
+      status: (row.status as PendingRouteRecord['status']) || 'pending',
+      createdAt: String(row.created_at),
+    };
+  }
+
+  createPendingRoute(input: {
+    botId: string;
+    chatId: string;
+    messageId: string;
+    senderOpenId: string;
+    senderName: string;
+    content: string;
+    mentions?: MentionInfo[];
+    attachments?: AttachmentInfo[];
+    cardMessageId?: string | null;
+  }): PendingRouteRecord {
+    const id = `rt_${crypto.randomBytes(6).toString('hex')}`;
+    this.db
+      .prepare(
+        `INSERT INTO pending_routes (id, bot_id, chat_id, message_id, sender_open_id, sender_name,
+          content, mentions_json, attachments_json, card_message_id, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      )
+      .run(
+        id,
+        input.botId,
+        input.chatId,
+        input.messageId,
+        input.senderOpenId,
+        input.senderName,
+        input.content,
+        JSON.stringify(input.mentions || []),
+        JSON.stringify(input.attachments || []),
+        input.cardMessageId ?? null,
+        nowIso(),
+      );
+    return this.getPendingRoute(id)!;
+  }
+
+  getPendingRoute(id: string): PendingRouteRecord | null {
+    const row = this.db.prepare('SELECT * FROM pending_routes WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.mapPendingRoute(row) : null;
+  }
+
+  updatePendingRouteStatus(
+    id: string,
+    status: PendingRouteRecord['status'],
+    cardMessageId?: string | null,
+  ): void {
+    if (cardMessageId !== undefined) {
+      this.db
+        .prepare('UPDATE pending_routes SET status = ?, card_message_id = ? WHERE id = ?')
+        .run(status, cardMessageId, id);
+    } else {
+      this.db.prepare('UPDATE pending_routes SET status = ? WHERE id = ?').run(status, id);
+    }
   }
 
   upsertBinding(input: {

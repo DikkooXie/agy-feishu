@@ -352,12 +352,322 @@ export function buildNoticeCard(opts: {
   return {
     schema: '2.0',
     config: { wide_screen_mode: true, update_multi: true },
-    header: {
-      template: opts.template || 'blue',
-      title: { tag: 'plain_text', content: opts.title },
-    },
     body: {
-      elements: [{ tag: 'markdown', content: opts.markdown }],
+      elements: [
+        {
+          tag: 'markdown',
+          content: `**${opts.title}**\n\n${opts.markdown}`,
+        },
+      ],
+    },
+  };
+}
+
+export function buildRoutePickerCard(opts: {
+  routeId: string;
+  botId: string;
+  chatId: string;
+  preview: string;
+  candidates: Array<{ bindingId: string; title: string; isThread: boolean }>;
+  resolvedLabel?: string;
+}): Record<string, unknown> {
+  if (opts.resolvedLabel) {
+    return {
+      schema: '2.0',
+      config: { wide_screen_mode: true, update_multi: true },
+      body: {
+        elements: [
+          {
+            tag: 'markdown',
+            content: `<font color='grey'>已路由至：${opts.resolvedLabel}</font>`,
+          },
+        ],
+      },
+    };
+  }
+
+  const buttons: Record<string, unknown>[] = opts.candidates.slice(0, 6).map((c) => ({
+    tag: 'column',
+    width: 'auto',
+    elements: [
+      {
+        tag: 'button',
+        text: { tag: 'plain_text', content: `${c.isThread ? '话题 · ' : ''}${c.title.slice(0, 18)}` },
+        type: 'default',
+        size: 'small',
+        value: {
+          action: 'pick_route_binding',
+          routeId: opts.routeId,
+          botId: opts.botId,
+          bindingId: c.bindingId,
+        },
+      },
+    ],
+  }));
+
+  buttons.push({
+    tag: 'column',
+    width: 'auto',
+    elements: [
+      {
+        tag: 'button',
+        text: { tag: 'plain_text', content: '+ 新开分支话题' },
+        type: 'primary',
+        size: 'small',
+        value: {
+          action: 'pick_route_new_branch',
+          routeId: opts.routeId,
+          botId: opts.botId,
+          chatId: opts.chatId,
+        },
+      },
+    ],
+  });
+
+  return {
+    schema: '2.0',
+    config: { wide_screen_mode: true, update_multi: true },
+    body: {
+      elements: [
+        {
+          tag: 'markdown',
+          content: `**当前群有多个活跃会话，请选择要发往的目标：**\n> ${opts.preview.slice(0, 120)}`,
+        },
+        {
+          tag: 'column_set',
+          flex_mode: 'none',
+          columns: buttons,
+        },
+      ],
+    },
+  };
+}
+
+export function buildSessionListCard(opts: {
+  botId: string;
+  chatId: string;
+  threadId: string | null;
+  canManage: boolean;
+  routingMode: 'router' | 'pinned';
+  sessions: Array<{
+    id: string;
+    title: string;
+    runState: string;
+    boundLabel?: string;
+  }>;
+}): Record<string, unknown> {
+  const elements: Record<string, unknown>[] = [
+    {
+      tag: 'markdown',
+      content: `**Antigravity 活跃会话（${opts.sessions.length}）** · <font color='grey'>当前路由：${opts.routingMode === 'router' ? '智能多会话路由' : '固定主会话'}</font>`,
+    },
+  ];
+
+  if (opts.sessions.length === 0) {
+    elements.push({
+      tag: 'markdown',
+      content: `<font color='grey'>暂无未归档会话，可点击下方「+ 新建分支会话」开始。</font>`,
+    });
+  } else {
+    for (const s of opts.sessions.slice(0, 10)) {
+      const stateTag = s.runState === 'RUN_STATE_RUNNING' ? ' · 运行中' : '';
+      const boundTag = s.boundLabel ? ` · ${s.boundLabel}` : '';
+      const cols: Record<string, unknown>[] = [
+        {
+          tag: 'column',
+          width: 'weighted',
+          weight: 5,
+          elements: [
+            {
+              tag: 'markdown',
+              content: `**${s.title.slice(0, 32)}**\n<font color='grey'>${s.id.slice(0, 8)}${stateTag}${boundTag}</font>`,
+            },
+          ],
+        },
+      ];
+
+      if (opts.canManage) {
+        cols.push(
+          {
+            tag: 'column',
+            width: 'auto',
+            elements: [
+              {
+                tag: 'button',
+                text: { tag: 'plain_text', content: '切换至此' },
+                type: 'default',
+                size: 'small',
+                value: {
+                  action: 'session_switch',
+                  botId: opts.botId,
+                  chatId: opts.chatId,
+                  threadId: opts.threadId || '',
+                  conversationId: s.id,
+                  title: s.title,
+                },
+              },
+            ],
+          },
+          {
+            tag: 'column',
+            width: 'auto',
+            elements: [
+              {
+                tag: 'button',
+                text: { tag: 'plain_text', content: '归档' },
+                type: 'danger',
+                size: 'small',
+                value: {
+                  action: 'session_archive',
+                  botId: opts.botId,
+                  chatId: opts.chatId,
+                  threadId: opts.threadId || '',
+                  conversationId: s.id,
+                  title: s.title,
+                },
+              },
+            ],
+          },
+        );
+      }
+
+      elements.push({
+        tag: 'column_set',
+        flex_mode: 'none',
+        columns: cols,
+      });
+    }
+  }
+
+  const footerCols: Record<string, unknown>[] = [
+    {
+      tag: 'column',
+      width: 'auto',
+      elements: [
+        {
+          tag: 'button',
+          text: { tag: 'plain_text', content: '刷新列表' },
+          type: 'default',
+          size: 'small',
+          value: {
+            action: 'session_list_refresh',
+            botId: opts.botId,
+            chatId: opts.chatId,
+            threadId: opts.threadId || '',
+          },
+        },
+      ],
+    },
+  ];
+
+  if (opts.canManage) {
+    footerCols.push({
+      tag: 'column',
+      width: 'auto',
+      elements: [
+        {
+          tag: 'button',
+          text: {
+            tag: 'plain_text',
+            content: opts.routingMode === 'router' ? '切为固定主会话' : '切为智能多会话路由',
+          },
+          type: 'default',
+          size: 'small',
+          value: {
+            action: 'toggle_routing_mode',
+            botId: opts.botId,
+            chatId: opts.chatId,
+            threadId: opts.threadId || '',
+          },
+        },
+      ],
+    });
+  }
+
+  elements.push({ tag: 'hr' });
+  elements.push({
+    tag: 'column_set',
+    flex_mode: 'none',
+    columns: footerCols,
+  });
+
+  return {
+    schema: '2.0',
+    config: { wide_screen_mode: true, update_multi: true },
+    body: { elements },
+  };
+}
+
+export function buildQuickMenuCard(opts: {
+  botId: string;
+  chatId: string;
+  threadId: string | null;
+  routingMode: 'router' | 'pinned';
+  canManage: boolean;
+}): Record<string, unknown> {
+  const cols: Record<string, unknown>[] = [
+    {
+      tag: 'column',
+      width: 'auto',
+      elements: [
+        {
+          tag: 'button',
+          text: { tag: 'plain_text', content: '会话列表与归档' },
+          type: 'primary',
+          size: 'small',
+          value: {
+            action: 'session_list_refresh',
+            botId: opts.botId,
+            chatId: opts.chatId,
+            threadId: opts.threadId || '',
+          },
+        },
+      ],
+    },
+  ];
+
+  if (opts.canManage) {
+    cols.push({
+      tag: 'column',
+      width: 'auto',
+      elements: [
+        {
+          tag: 'button',
+          text: {
+            tag: 'plain_text',
+            content: opts.routingMode === 'router' ? '切为固定主会话' : '切为智能路由',
+          },
+          type: 'default',
+          size: 'small',
+          value: {
+            action: 'toggle_routing_mode',
+            botId: opts.botId,
+            chatId: opts.chatId,
+            threadId: opts.threadId || '',
+          },
+        },
+      ],
+    });
+  }
+
+  return {
+    schema: '2.0',
+    config: { wide_screen_mode: true, update_multi: true },
+    body: {
+      elements: [
+        {
+          tag: 'markdown',
+          content: [
+            '**快捷操作** · 输入 `/` 可随时唤出飞书命令提示菜单',
+            `<font color='grey'>当前群模式：${opts.routingMode === 'router' ? '智能多会话路由（自动匹配/开分支话题）' : '固定主会话'} · 常用：/list · /new · /archive · /stop · /clear</font>`,
+          ].join('\n'),
+        },
+        {
+          tag: 'column_set',
+          flex_mode: 'none',
+          columns: cols,
+        },
+      ],
     },
   };
 }

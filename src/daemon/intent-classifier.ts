@@ -17,6 +17,23 @@ const INTERRUPT_PREFIX_RE =
 const AMBIGUOUS_CONTROL_HINT_RE =
   /(停|别|算了|取消|中止|终止|打断|清空|重来|换|改成|先做|不用跑|不要跑|stop|cancel|abort|interrupt|clear|instead|wait)/i;
 
+const NEW_SESSION_RE =
+  /^(?:(?:请|帮我|给我|麻烦|我想|我要|现在|先|直接|麻烦帮我|可以帮我)\s*)*(?:(?:新建|重新开|重开|另开|再开)\s*(?:一个|个|一下)?\s*(?:新(?:的)?)?|(?:开|开启|创建|切到|切换到|换|换成)\s*(?:一个|个|一下)?\s*新(?:的)?)(?:会话|对话|聊天|窗口)(?:\s*(?:并|然后|且)?\s*(?:自动)?绑定(?:到)?(?:本群|当前群|这里|这个群|当前话题|本话题))?(?:\s*(?:[:：，,]|叫(?:做)?|名为|标题(?:为|是)?)\s*(.+?))?[\s。！!~～吧啊呀了]*$|^(?:(?:please|can you)\s+)?(?:start|open|create|switch to)\s+(?:a\s+)?new\s+(?:session|conversation|chat)(?:\s*(?:[:：,-]|titled|named)\s*(.+?))?[\s.!]*$/i;
+
+/**
+ * Detect explicit natural-language requests to create and bind a new session.
+ * Avoids false positives like "帮我写一个新建会话的接口" or "讨论新会话设计".
+ */
+export function parseNewSessionIntent(rawText: string): { matched: true; title?: string } | null {
+  const text = rawText.trim();
+  if (!text) return null;
+  const match = text.match(NEW_SESSION_RE);
+  if (!match) return null;
+  const rawTitle = (match[1] ?? match[2])?.trim().replace(/[。！!~～]+$/, '').trim();
+  if (rawTitle && rawTitle.length > 60) return null;
+  return rawTitle ? { matched: true, title: rawTitle } : { matched: true };
+}
+
 const CLASSIFIER_META_KEY = 'intent_classifier_conversation_id';
 
 /**

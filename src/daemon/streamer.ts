@@ -14,6 +14,7 @@ export interface ActiveStreamContext {
   bindingId: string;
   chatId: string;
   threadId: string | null;
+  replyInThread?: boolean;
   cardMessageId: string;
   senderName: string;
   senderOpenId?: string | null;
@@ -125,6 +126,7 @@ export class TurnStreamer {
           chatId: this.ctx.chatId,
           threadId: this.ctx.threadId,
           replyToMessageId: this.ctx.cardMessageId,
+          replyInThread: this.ctx.replyInThread ?? Boolean(this.ctx.threadId),
           filePath: tmpFile,
           fileName: `reply-${this.ctx.conversationId.slice(0, 8)}.md`,
         });

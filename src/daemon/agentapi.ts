@@ -202,8 +202,13 @@ export class AntigravityClient {
       } catch {
         continue;
       }
-      // Skip internal intent-classifier conversations
-      if (title.includes('strict JSON intent classifier for agy-feishu')) continue;
+      // Skip internal intent-classifier and session-router conversations
+      if (
+        title.includes('strict JSON intent classifier for agy-feishu') ||
+        title.includes('strict JSON session router for agy-feishu')
+      ) {
+        continue;
+      }
       summaries.push({
         id: entry.name,
         title: title || `会话 ${entry.name.slice(0, 8)}`,

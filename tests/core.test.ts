@@ -4,12 +4,18 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildQuestionCard, buildStreamingCard } from '../src/daemon/cards.js';
 import { DaemonController, parseFeishuMessageContent } from '../src/daemon/controller.js';
-import { classifyIntentL1, extractClassifierJson } from '../src/daemon/intent-classifier.js';
 import {
+  classifyIntentL1,
+  extractClassifierJson,
+  parseNewSessionIntent,
+} from '../src/daemon/intent-classifier.js';
+import {
+  canCreateBranch,
   canGrantOrRevokeInChat,
   checkQuestionAnswerPermission,
   resolveEffectiveRole,
 } from '../src/daemon/rbac.js';
+import { extractRouterJson, routeSessionL1 } from '../src/daemon/session-router.js';
 import { extractLatestTurn } from '../src/daemon/transcript.js';
 import { AgyFeishuDB } from '../src/shared/db.js';
 import { getFeishuConsoleUrls } from '../src/shared/feishu-permissions.js';
@@ -158,6 +164,23 @@ describe('Intent Classifier (L1 rules & L2 JSON parser)', () => {
 
     // Ambiguous control phrasing should return null to trigger L2 flash_lite
     expect(classifyIntentL1('算了今天先这样吧，别再跑后面的了')).toBeNull();
+  });
+
+  it('parses natural-language new-session intents without false positives', () => {
+    expect(parseNewSessionIntent('开个新会话')).toEqual({ matched: true });
+    expect(parseNewSessionIntent('帮我新建一个会话')).toEqual({ matched: true });
+    expect(parseNewSessionIntent('换个新对话')).toEqual({ matched: true });
+    expect(parseNewSessionIntent('现在开个新会话并绑定到本群')).toEqual({ matched: true });
+    expect(parseNewSessionIntent('开启新会话：Lab Pilot 前端')).toEqual({
+      matched: true,
+      title: 'Lab Pilot 前端',
+    });
+    expect(parseNewSessionIntent('新建会话 叫 实验复盘')).toEqual({
+      matched: true,
+      title: '实验复盘',
+    });
+    expect(parseNewSessionIntent('帮我写一个新建会话的接口')).toBeNull();
+    expect(parseNewSessionIntent('讨论一下新会话绑定逻辑')).toBeNull();
   });
 
   it('extracts strict JSON from flash_lite transcript output', () => {
@@ -399,11 +422,168 @@ describe('Model Inheritance for Mounted Conversations', () => {
     expect(sentCalls[0].model).toBeUndefined();
   });
 
+  it('replies in thread for group messages and handles natural-language new session', async () => {
+    const sentCards: Array<{
+      chatId: string;
+      replyToMessageId?: string | null;
+      replyInThread?: boolean;
+      card: Record<string, unknown>;
+    }> = [];
+    const newConvCalls: Array<{ title?: string; prompt: string }> = [];
+    const fakeAgy = {
+      newConversation: async (opts: { title?: string; prompt: string }) => {
+        newConvCalls.push(opts);
+        return '11111111-2222-3333-4444-555555555555';
+      },
+      getConversationTitle: async () => 'New Session',
+    } as unknown as import('../src/daemon/agentapi.js').AntigravityClient;
+
+    const bot = db.createBot({ name: 'Test Bot', appId: 'cli_thread_test' });
+    db.upsertPermission({
+      botId: bot.id,
+      scopeType: 'global',
+      scopeId: '*',
+      openId: 'ou_owner_1',
+      role: 'owner',
+    });
+    db.upsertBinding({
+      botId: bot.id,
+      chatId: 'oc_grp_thread',
+      conversationId: 'conv-old',
+    });
+
+    const controller = new DaemonController(db, fakeAgy);
+    controller.pool.getManagedBot = (() => ({
+      ...bot,
+      botOpenId: 'ou_bot',
+    })) as unknown as typeof controller.pool.getManagedBot;
+    controller.pool.sendCard = (async (opts) => {
+      sentCards.push(opts);
+      return 'om_card_1';
+    }) as typeof controller.pool.sendCard;
+    controller.pool.sendCardWithMeta = (async (opts) => {
+      sentCards.push(opts);
+      return { messageId: 'om_card_1', threadId: null };
+    }) as typeof controller.pool.sendCardWithMeta;
+
+    await controller.handleInboundMessage({
+      eventId: 'evt_nl_new_1',
+      botId: bot.id,
+      chatId: 'oc_grp_thread',
+      chatType: 'group',
+      threadId: null,
+      messageId: 'om_user_1',
+      messageType: 'text',
+      content: JSON.stringify({ text: '@_user_1 帮我开个新会话：Lab Pilot 改版' }),
+      senderOpenId: 'ou_owner_1',
+      senderName: 'Owner',
+      mentions: [{ key: '@_user_1', openId: 'ou_bot', name: 'Test Bot' }],
+    });
+
+    expect(newConvCalls).toHaveLength(1);
+    expect(newConvCalls[0].title).toBe('Lab Pilot 改版');
+    expect(db.resolveBinding(bot.id, 'oc_grp_thread', null)?.conversationId).toBe(
+      '11111111-2222-3333-4444-555555555555',
+    );
+    expect(sentCards).toHaveLength(1);
+    expect(sentCards[0].replyToMessageId).toBe('om_user_1');
+    expect(sentCards[0].replyInThread).toBe(true);
+
+    // P2P chats should keep replyInThread = false
+    await controller.handleInboundMessage({
+      eventId: 'evt_p2p_status',
+      botId: bot.id,
+      chatId: 'oc_p2p_1',
+      chatType: 'p2p',
+      threadId: null,
+      messageId: 'om_p2p_1',
+      messageType: 'text',
+      content: JSON.stringify({ text: '/status' }),
+      senderOpenId: 'ou_owner_1',
+      senderName: 'Owner',
+      mentions: [],
+    });
+    expect(sentCards[1].replyInThread).toBe(false);
+  });
+
   it('builds exact Feishu and Lark Open Platform app homepage URL for a bot appId', () => {
     const feishu = getFeishuConsoleUrls('cli_abc123', 'feishu');
     expect(feishu.appHome).toBe('https://open.feishu.cn/app/cli_abc123');
 
     const lark = getFeishuConsoleUrls('cli_xyz789', 'lark');
     expect(lark.appHome).toBe('https://open.larksuite.com/app/cli_xyz789');
+  });
+});
+
+describe('Group Multi-Session Router & Branch Permissions', () => {
+  it('allows Collaborator, Admin, and Owner to create new branch conversations', () => {
+    expect(canCreateBranch('owner')).toBe(true);
+    expect(canCreateBranch('admin')).toBe(true);
+    expect(canCreateBranch('collaborator')).toBe(true);
+    expect(canCreateBranch(null)).toBe(false);
+  });
+
+  it('routes single session directly, detects explicit branch requests, and escalates ambiguous multi-session messages', () => {
+    const bot = db.createBot({ name: 'Router Bot', appId: 'cli_router_1' });
+    const b1 = db.upsertBinding({ botId: bot.id, chatId: 'oc_r1', conversationId: 'conv-a', title: '前端重构' });
+    const b2 = db.upsertBinding({ botId: bot.id, chatId: 'oc_r1', threadId: 'omt_2', conversationId: 'conv-b', title: '支付接口排错' });
+
+    expect(routeSessionL1('帮我看下报错', [{ binding: b1, title: '前端重构' }])?.action).toBe('ROUTE');
+
+    const explicitBranch = routeSessionL1('另开一个分支研究一下缓存方案', [
+      { binding: b1, title: '前端重构' },
+      { binding: b2, title: '支付接口排错' },
+    ]);
+    expect(explicitBranch?.action).toBe('NEW_BRANCH');
+
+    const directHit = routeSessionL1('支付接口排错这边日志发一下', [
+      { binding: b1, title: '前端重构' },
+      { binding: b2, title: '支付接口排错' },
+    ]);
+    expect(directHit?.action).toBe('ROUTE');
+    if (directHit?.action === 'ROUTE') {
+      expect(directHit.targetBindingId).toBe(b2.id);
+    }
+
+    // Ambiguous across 2 sessions -> null so L2 flash_lite router runs
+    const ambiguous = routeSessionL1('刚才那个报错帮我再确认下', [
+      { binding: b1, title: '前端重构' },
+      { binding: b2, title: '支付接口排错' },
+    ]);
+    expect(ambiguous).toBeNull();
+  });
+
+  it('parses flash_lite router JSON output and persists chat routing mode & pending routes', () => {
+    const file = path.join(tmpDir, 'router.jsonl');
+    fs.writeFileSync(
+      file,
+      [
+        JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'RequestID: r12345\nActive sessions in this group:\n1. ...' }),
+        JSON.stringify({
+          step_index: 1,
+          type: 'PLANNER_RESPONSE',
+          content: '{"requestId":"r12345","action":"ROUTE","targetBindingId":"bind_1","confidence":0.91,"reason":"Matches frontend"}',
+        }),
+      ].join('\n'),
+      'utf8',
+    );
+    const parsed = extractRouterJson(file, 'r12345');
+    expect(parsed?.action).toBe('ROUTE');
+    expect(parsed?.targetBindingId).toBe('bind_1');
+
+    const bot = db.createBot({ name: 'Mode Bot', appId: 'cli_mode_1' });
+    expect(db.getChatRoutingMode(bot.id, 'oc_mode')).toBe('router');
+    db.setChatRoutingMode(bot.id, 'oc_mode', 'pinned');
+    expect(db.getChatRoutingMode(bot.id, 'oc_mode')).toBe('pinned');
+
+    const pr = db.createPendingRoute({
+      botId: bot.id,
+      chatId: 'oc_mode',
+      messageId: 'om_p1',
+      senderOpenId: 'ou_1',
+      senderName: 'Alice',
+      content: 'hello',
+    });
+    expect(db.getPendingRoute(pr.id)?.status).toBe('pending');
   });
 });

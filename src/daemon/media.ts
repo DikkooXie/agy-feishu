@@ -52,6 +52,7 @@ export async function uploadAndSendLocalFile(opts: {
   chatId: string;
   threadId?: string | null;
   replyToMessageId?: string | null;
+  replyInThread?: boolean;
   filePath: string;
   fileName?: string;
 }): Promise<{ messageId?: string; kind: 'image' | 'file' }> {
@@ -79,7 +80,7 @@ export async function uploadAndSendLocalFile(opts: {
     const msgId = await sendRawMessage(opts.client, {
       chatId: opts.chatId,
       replyToMessageId: opts.replyToMessageId,
-      replyInThread: Boolean(opts.threadId),
+      replyInThread: opts.replyInThread ?? Boolean(opts.threadId),
       msgType: 'image',
       content,
     });
@@ -115,7 +116,7 @@ export async function uploadAndSendLocalFile(opts: {
   const msgId = await sendRawMessage(opts.client, {
     chatId: opts.chatId,
     replyToMessageId: opts.replyToMessageId,
-    replyInThread: Boolean(opts.threadId),
+    replyInThread: opts.replyInThread ?? Boolean(opts.threadId),
     msgType: 'file',
     content,
   });

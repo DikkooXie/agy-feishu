@@ -812,6 +812,7 @@ function renderBotsTab(s: DashboardState): string {
                 ${b.lastError ? `<div class="error-text">${esc(b.lastError)}</div>` : ''}
               </div>
               <div class="actions">
+                <button class="btn btn-sm btn-ghost" data-action="sync-slash" data-id="${esc(b.id)}" title="同步飞书客户端 / 命令补全菜单">同步 / 菜单</button>
                 <button class="btn btn-sm btn-ghost" data-action="open-url" data-url="${esc(b.consoleUrls.appHome)}">${ICONS.external} 应用后台</button>
                 <button class="btn btn-sm btn-ghost" data-action="test-bot" data-id="${esc(b.id)}">测试</button>
                 <button class="btn btn-sm btn-ghost" data-action="toggle-bot" data-id="${esc(b.id)}">${b.enabled ? '停用' : '启用'}</button>
@@ -1272,6 +1273,22 @@ function bindDomEvents(): void {
           showToast('已复制权限 JSON', 'success');
         } catch {
           showToast('请手动复制代码块', 'info');
+        }
+      } else if (action === 'sync-slash') {
+        const res = await callTool<{
+          ok: boolean;
+          created?: number;
+          updated?: number;
+          total?: number;
+          error?: string;
+        }>('app_sync_slash_commands', { botId: btn.dataset.id });
+        if (res) {
+          showToast(
+            res.ok
+              ? `已同步 ${res.total || 7} 条飞书 / 快捷指令（新增 ${res.created || 0}，更新 ${res.updated || 0}，飞书客户端约几分钟内生效）`
+              : `同步 / 菜单失败：${res.error}`,
+            res.ok ? 'success' : 'error',
+          );
         }
       } else if (action === 'test-bot') {
         const res = await callTool<{ ok: boolean; botName?: string; botOpenId?: string; error?: string }>(

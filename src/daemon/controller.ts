@@ -21,16 +21,21 @@ import {
   buildNoticeCard,
   buildQuestionCard,
   buildQueuedCard,
+  buildQuickMenuCard,
+  buildRoutePickerCard,
+  buildSessionListCard,
   buildStreamingCard,
 } from './cards.js';
-import { IntentClassifier } from './intent-classifier.js';
+import { IntentClassifier, parseNewSessionIntent } from './intent-classifier.js';
 import { downloadMessageResource, uploadAndSendLocalFile } from './media.js';
 import {
+  canCreateBranch,
   canInterrupt,
   canManageSession,
   checkQuestionAnswerPermission,
   resolveEffectiveRole,
 } from './rbac.js';
+import { GroupSessionRouter } from './session-router.js';
 import { TurnStreamer } from './streamer.js';
 import { extractLatestTurn, getLatestStepIndex } from './transcript.js';
 
@@ -52,10 +57,12 @@ export class DaemonController {
   readonly pool: BotPool;
   readonly agy: AntigravityClient;
   readonly classifier: IntentClassifier;
+  readonly sessionRouter: GroupSessionRouter;
 
   private streamers = new Map<string, TurnStreamer>();
   private questionWaiters = new Map<string, QuestionWaiter>();
   private recentUsers = new Map<string, RecentUserEntry>();
+  private chatTypes = new Map<string, string>();
   private dispatching = new Set<string>();
 
   constructor(
@@ -64,6 +71,7 @@ export class DaemonController {
   ) {
     this.agy = agy || new AntigravityClient();
     this.classifier = new IntentClassifier(db, this.agy);
+    this.sessionRouter = new GroupSessionRouter(db, this.agy);
     this.pool = new BotPool(db, {
       onMessage: (evt) => this.handleInboundMessage(evt),
       onCardAction: (evt) => this.handleCardAction(evt),
@@ -93,7 +101,14 @@ export class DaemonController {
     return filtered.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)).slice(0, 50);
   }
 
+  private shouldReplyInThread(chatId: string, threadId?: string | null, chatType?: string): boolean {
+    if (threadId) return true;
+    const resolvedType = chatType || this.chatTypes.get(chatId);
+    return resolvedType !== 'p2p';
+  }
+
   private trackRecentUser(evt: FeishuInboundMessageEvent): void {
+    this.chatTypes.set(evt.chatId, evt.chatType);
     this.recentUsers.set(`${evt.botId}:${evt.senderOpenId}`, {
       botId: evt.botId,
       openId: evt.senderOpenId,
@@ -148,7 +163,7 @@ export class DaemonController {
         botId: evt.botId,
         chatId: evt.chatId,
         replyToMessageId: evt.messageId,
-        replyInThread: Boolean(evt.threadId),
+        replyInThread: this.shouldReplyInThread(evt.chatId, evt.threadId, evt.chatType),
         card: buildNoticeCard({ title: '🔒 暂无调用权限', markdown: hint, template: 'orange' }),
       });
       return;
@@ -166,100 +181,130 @@ export class DaemonController {
       if (handled) return;
     }
 
-    // If no binding exists yet for this chat/thread
+    // Handle natural-language new-session request (e.g. "开个新会话", "新建会话：实验复盘")
+    const newSessionIntent = parseNewSessionIntent(cleanText);
+    if (newSessionIntent) {
+      await this.handleCreateAndBindNewSession({
+        evt,
+        botId: evt.botId,
+        role,
+        title: newSessionIntent.title,
+      });
+      return;
+    }
+
+    // ---- Multi-Session Group Router (when message is in top-level group chat, not inside a thread) ----
     let activeBinding = binding;
+    const routingMode = this.db.getChatRoutingMode(evt.botId, evt.chatId);
+    const isTopLevelGroup = evt.chatType === 'group' && !evt.threadId;
+
+    if (isTopLevelGroup && routingMode === 'router') {
+      const chatBindings = this.db.listBindingsByChat(evt.botId, evt.chatId);
+      const uniqueBindings: BindingRecord[] = [];
+      const seenConv = new Set<string>();
+      for (const b of chatBindings) {
+        if (!seenConv.has(b.conversationId)) {
+          seenConv.add(b.conversationId);
+          uniqueBindings.push(b);
+        }
+      }
+
+      const candidates = await Promise.all(
+        uniqueBindings.map(async (b) => ({
+          binding: b,
+          title: await this.agy.getConversationTitle(b.conversationId).catch(() => b.title || '活跃会话'),
+        })),
+      );
+
+      const decision = await this.sessionRouter.decide(cleanText, candidates);
+
+      if (decision.action === 'NEW_BRANCH') {
+        await this.launchBranchConversation({
+          botId: evt.botId,
+          chatId: evt.chatId,
+          chatType: evt.chatType,
+          messageId: evt.messageId,
+          senderOpenId: evt.senderOpenId,
+          senderName: evt.senderName,
+          role,
+          title: decision.branchTitle,
+          content: cleanText,
+          mentions: otherMentions,
+          attachments: [],
+        });
+        return;
+      }
+
+      if (decision.action === 'ASK_USER') {
+        const pendingRoute = this.db.createPendingRoute({
+          botId: evt.botId,
+          chatId: evt.chatId,
+          messageId: evt.messageId,
+          senderOpenId: evt.senderOpenId,
+          senderName: evt.senderName,
+          content: cleanText,
+          mentions: otherMentions,
+          attachments: [],
+        });
+        const cardId = await this.pool.sendCard({
+          botId: evt.botId,
+          chatId: evt.chatId,
+          replyToMessageId: evt.messageId,
+          replyInThread: false,
+          card: buildRoutePickerCard({
+            routeId: pendingRoute.id,
+            botId: evt.botId,
+            chatId: evt.chatId,
+            preview: cleanText || '(附件)',
+            candidates: candidates.map((c) => ({
+              bindingId: c.binding.id,
+              title: c.title,
+              isThread: Boolean(c.binding.threadId),
+            })),
+          }),
+        });
+        if (cardId) {
+          this.db.updatePendingRouteStatus(pendingRoute.id, 'pending', cardId);
+        }
+        return;
+      }
+
+      // ROUTE with high confidence
+      const matched = candidates.find((c) => c.binding.id === decision.targetBindingId);
+      if (matched) {
+        activeBinding = matched.binding;
+      }
+    }
+
+    // If still no binding exists for this chat/thread
     if (!activeBinding) {
-      if (!canManageSession(role)) {
+      if (!canCreateBranch(role)) {
         await this.pool.sendCard({
           botId: evt.botId,
           chatId: evt.chatId,
           replyToMessageId: evt.messageId,
-          replyInThread: Boolean(evt.threadId),
+          replyInThread: this.shouldReplyInThread(evt.chatId, evt.threadId, evt.chatType),
           card: buildNoticeCard({
-            title: 'ℹ️ 当前群/话题尚未绑定 Antigravity 会话',
-            markdown: '请由 Admin 或 Owner 发送 `/new` 创建新会话，或在 Antigravity App 的 **agy-feishu** 管理面板中绑定已有会话。',
-            template: 'blue',
+            title: '当前群/话题尚未绑定 Antigravity 会话',
+            markdown: '请发送 `/new`（或说「开个新会话」）创建新会话，或在 Antigravity App 管理面板中绑定已有会话。',
           }),
         });
         return;
       }
 
-      // Auto-create a new Antigravity conversation and bind to current chat/thread
-      const convId = await this.agy.newConversation({
-        model: bot.defaultModel || undefined,
-        title: `Feishu ${evt.threadId ? 'Thread' : 'Chat'} ${evt.chatId.slice(-6)}`,
-        prompt: this.formatPromptForAgent({
-          botName: bot.name,
-          chatId: evt.chatId,
-          threadId: evt.threadId,
-          senderName: evt.senderName,
-          senderOpenId: evt.senderOpenId,
-          role,
-          mentions: otherMentions,
-          content: cleanText,
-          attachments: [],
-        }),
-      });
-
-      activeBinding = this.db.upsertBinding({
+      await this.launchBranchConversation({
         botId: evt.botId,
         chatId: evt.chatId,
-        threadId: evt.threadId,
-        conversationId: convId,
-        title: `Feishu ${evt.threadId ? 'Thread' : 'Chat'} ${evt.chatId.slice(-6)}`,
-        bidirectionalSync: true,
-        triggerMode: 'mention',
-        createdBy: evt.senderOpenId,
-      });
-
-      const convTitle = await this.agy.getConversationTitle(convId).catch(() => '新会话');
-      const cardId = await this.pool.sendCard({
-        botId: evt.botId,
-        chatId: evt.chatId,
-        replyToMessageId: evt.messageId,
-        replyInThread: Boolean(evt.threadId),
-        card: buildStreamingCard({
-          status: 'running',
-          botId: evt.botId,
-          bindingId: activeBinding.id,
-          conversationId: convId,
-          conversationTitle: convTitle,
-          senderName: evt.senderName,
-          senderOpenId: evt.senderOpenId,
-          bodyMarkdown: '_已自动创建并绑定新会话，正在思考中…_',
-          queueCount: 0,
-        }),
-      });
-
-      this.db.setActiveTurn({
-        conversationId: convId,
-        source: 'feishu',
-        botId: evt.botId,
-        bindingId: activeBinding.id,
-        queueItemId: null,
-        initiatorOpenId: evt.senderOpenId,
-        initiatorName: evt.senderName,
-        initiatorRole: role,
+        chatType: evt.chatType,
+        existingThreadId: evt.threadId,
+        messageId: evt.messageId,
+        senderOpenId: evt.senderOpenId,
+        senderName: evt.senderName,
+        role,
+        content: cleanText,
         mentions: otherMentions,
-        cardMessageId: cardId,
-        interruptMode: 'none',
-        interruptBy: null,
+        attachments: [],
       });
-
-      if (cardId) {
-        this.startStreamer({
-          conversationId: convId,
-          conversationTitle: convTitle,
-          botId: evt.botId,
-          bindingId: activeBinding.id,
-          chatId: evt.chatId,
-          threadId: evt.threadId,
-          cardMessageId: cardId,
-          senderName: evt.senderName,
-          senderOpenId: evt.senderOpenId,
-          baselineStepIndex: -1,
-        });
-      }
       return;
     }
 
@@ -296,7 +341,7 @@ export class DaemonController {
             botId: evt.botId,
             chatId: evt.chatId,
             replyToMessageId: evt.messageId,
-            replyInThread: Boolean(evt.threadId),
+            replyInThread: this.shouldReplyInThread(evt.chatId, evt.threadId, evt.chatType),
           });
           return;
         }
@@ -341,7 +386,7 @@ export class DaemonController {
         botId: evt.botId,
         chatId: evt.chatId,
         replyToMessageId: evt.messageId,
-        replyInThread: Boolean(evt.threadId),
+        replyInThread: this.shouldReplyInThread(evt.chatId, evt.threadId, evt.chatType),
         card: buildQueuedCard({
           botId: evt.botId,
           bindingId: activeBinding.id,
@@ -389,62 +434,124 @@ export class DaemonController {
     const cmd = cmdRaw.toLowerCase();
     const arg = rest.join(' ').trim();
 
-    if (cmd === '/help') {
-      const md = [
-        '**可用命令（需 @机器人）：**',
-        '- `/status` — 查看当前绑定的会话与队列状态',
-        '- `/new [标题]` — （Admin/Owner）创建新的 Antigravity 会话并绑定到当前群/话题',
-        '- `/bind <conversation_id>` — （Admin/Owner）绑定本机已有的 Antigravity 会话',
-        '- `/unbind` — （Admin/Owner）解除当前群/话题绑定',
-        '- `/stop` — （Admin/Owner）仅打断当前正在执行的任务，保留排队',
-        '- `/clear` — （Admin/Owner）终止当前任务并清空所有排队',
-        '- `/sync on|off` — （Admin/Owner）开启或关闭桌面端双向同步',
-        '',
-        '**自然语言授权（Admin/Owner）：**',
-        '- 直接 `@机器人 给 @张三 开协作者权限` 或 `@机器人 把 @李四 设为管理员`',
-      ].join('\n');
+    if (cmd === '/help' || cmd === '/menu') {
+      const routingMode = this.db.getChatRoutingMode(opts.botId, opts.evt.chatId);
       await this.pool.sendCard({
         botId: opts.botId,
         chatId: opts.evt.chatId,
         replyToMessageId: opts.evt.messageId,
-        replyInThread: Boolean(opts.evt.threadId),
-        card: buildNoticeCard({ title: '📘 agy-feishu 使用说明', markdown: md }),
+        replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
+        card: buildQuickMenuCard({
+          botId: opts.botId,
+          chatId: opts.evt.chatId,
+          threadId: opts.evt.threadId,
+          routingMode,
+          canManage: canManageSession(opts.role),
+        }),
+      });
+      return true;
+    }
+
+    if (cmd === '/list') {
+      const card = await this.buildSessionListCardForChat({
+        botId: opts.botId,
+        chatId: opts.evt.chatId,
+        threadId: opts.evt.threadId,
+        canManage: canManageSession(opts.role),
+      });
+      await this.pool.sendCard({
+        botId: opts.botId,
+        chatId: opts.evt.chatId,
+        replyToMessageId: opts.evt.messageId,
+        replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
+        card,
+      });
+      return true;
+    }
+
+    if (cmd === '/archive') {
+      if (!canManageSession(opts.role)) {
+        await this.pool.sendCard({
+          botId: opts.botId,
+          chatId: opts.evt.chatId,
+          replyToMessageId: opts.evt.messageId,
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
+          card: buildNoticeCard({
+            title: '权限不足',
+            markdown: '仅 Owner 或 Admin 可归档会话。',
+          }),
+        });
+        return true;
+      }
+      const targetConvId = arg || opts.binding?.conversationId;
+      if (!targetConvId) {
+        await this.pool.sendCard({
+          botId: opts.botId,
+          chatId: opts.evt.chatId,
+          replyToMessageId: opts.evt.messageId,
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
+          card: buildNoticeCard({
+            title: '未找到可归档的会话',
+            markdown: '当前群/话题未绑定会话，可先发送 `/list` 在列表中点击归档。',
+          }),
+        });
+        return true;
+      }
+      const title = await this.agy.getConversationTitle(targetConvId).catch(() => targetConvId.slice(0, 8));
+      const archivedOk = await this.agy.updateConversation(targetConvId, { archived: true });
+      const removed = this.db.deleteBindingsByConversation(targetConvId);
+      await this.pool.sendCard({
+        botId: opts.botId,
+        chatId: opts.evt.chatId,
+        replyToMessageId: opts.evt.messageId,
+        replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
+        card: buildNoticeCard({
+          title: archivedOk ? '已归档会话' : '已解除绑定',
+          markdown: archivedOk
+            ? `会话「**${title}**」已归档，并自动解除了 ${removed} 条群/话题绑定。`
+            : `已解除会话「**${title}**」的 ${removed} 条本地绑定（Antigravity 本地归档接口暂不可达，可在 App 侧栏手动归档）。`,
+        }),
       });
       return true;
     }
 
     if (cmd === '/status') {
       const b = opts.binding;
-      if (!b) {
+      const routingMode = this.db.getChatRoutingMode(opts.botId, opts.evt.chatId);
+      const chatBindings = this.db.listBindingsByChat(opts.botId, opts.evt.chatId);
+      if (!b && chatBindings.length === 0) {
         await this.pool.sendCard({
           botId: opts.botId,
           chatId: opts.evt.chatId,
           replyToMessageId: opts.evt.messageId,
-          replyInThread: Boolean(opts.evt.threadId),
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
           card: buildNoticeCard({
-            title: '📊 会话状态',
-            markdown: '当前群/话题尚未绑定 Antigravity 会话。',
-            template: 'grey',
+            title: '会话状态',
+            markdown: `当前群路由模式：**${routingMode === 'router' ? '智能多会话路由' : '固定主会话'}**\n尚未绑定会话，直接 @机器人 提问或发送 \`/new\` 即可开始。`,
           }),
         });
         return true;
       }
-      const turn = this.db.getActiveTurn(b.conversationId);
-      const pending = this.db.listPendingQueue(b.conversationId);
+      const focusBinding = b || chatBindings[0];
+      const turn = this.db.getActiveTurn(focusBinding.conversationId);
+      const pending = this.db.listPendingQueue(focusBinding.conversationId);
+      const title = await this.agy
+        .getConversationTitle(focusBinding.conversationId)
+        .catch(() => focusBinding.title || focusBinding.conversationId.slice(0, 8));
       const md = [
-        `- **绑定范围**：${b.threadId ? `话题 \`${b.threadId}\`` : `群级 \`${b.chatId}\``}`,
-        `- **Antigravity 会话**：\`${b.conversationId}\``,
-        `- **运行状态**：${turn ? `🟡 运行中（发起人：${turn.initiatorName || '桌面端'}）` : '🟢 空闲'}`,
+        `- **当前会话**：${title}`,
+        `- **群内活跃绑定**：${chatBindings.length} 个（路由模式：${routingMode === 'router' ? '智能多会话路由' : '固定主会话'}）`,
+        `- **运行状态**：${turn ? `运行中（发起人：${turn.initiatorName || '桌面端'}）` : '空闲'}`,
         `- **排队数量**：${pending.length} 条`,
-        `- **桌面端双向同步**：${b.bidirectionalSync ? '已开启' : '已关闭'}`,
+        `- **桌面端双向同步**：${focusBinding.bidirectionalSync ? '已开启' : '已关闭'}`,
         `- **你的权限**：\`${opts.role}\``,
       ].join('\n');
       await this.pool.sendCard({
         botId: opts.botId,
         chatId: opts.evt.chatId,
         replyToMessageId: opts.evt.messageId,
-        replyInThread: Boolean(opts.evt.threadId),
-        card: buildNoticeCard({ title: '📊 agy-feishu 会话状态', markdown: md }),
+        replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
+        card: buildNoticeCard({ title: '会话状态', markdown: md }),
       });
       return true;
     }
@@ -455,7 +562,7 @@ export class DaemonController {
           botId: opts.botId,
           chatId: opts.evt.chatId,
           replyToMessageId: opts.evt.messageId,
-          replyInThread: Boolean(opts.evt.threadId),
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
           card: buildNoticeCard({
             title: '🔒 权限不足',
             markdown: '仅 Owner 或 Admin 可打断或终止会话。',
@@ -470,7 +577,7 @@ export class DaemonController {
           botId: opts.botId,
           chatId: opts.evt.chatId,
           replyToMessageId: opts.evt.messageId,
-          replyInThread: Boolean(opts.evt.threadId),
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
         });
       } else {
         await this.triggerInterrupt(opts.binding.conversationId, opts.evt.senderName, {
@@ -488,47 +595,26 @@ export class DaemonController {
       return true;
     }
 
-    if (cmd === '/new' || cmd === '/bind' || cmd === '/unbind' || cmd === '/sync') {
+    if (cmd === '/new') {
+      await this.handleCreateAndBindNewSession({
+        evt: opts.evt,
+        botId: opts.botId,
+        role: opts.role,
+        title: arg || undefined,
+      });
+      return true;
+    }
+
+    if (cmd === '/bind' || cmd === '/unbind' || cmd === '/sync') {
       if (!canManageSession(opts.role)) {
         await this.pool.sendCard({
           botId: opts.botId,
           chatId: opts.evt.chatId,
           replyToMessageId: opts.evt.messageId,
-          replyInThread: Boolean(opts.evt.threadId),
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
           card: buildNoticeCard({
-            title: '🔒 权限不足',
+            title: '权限不足',
             markdown: '仅 Owner 或 Admin 可管理会话绑定。',
-            template: 'orange',
-          }),
-        });
-        return true;
-      }
-
-      if (cmd === '/new') {
-        const bot = this.pool.getManagedBot(opts.botId);
-        const convId = await this.agy.newConversation({
-          model: bot?.defaultModel || undefined,
-          title: arg || `Feishu ${opts.evt.threadId ? 'Thread' : 'Chat'}`,
-          prompt: `你现在已绑定到飞书协作空间（chat_id: ${opts.evt.chatId}）。请简短问好，等待团队成员 @ 你下达任务。`,
-        });
-        this.db.upsertBinding({
-          botId: opts.botId,
-          chatId: opts.evt.chatId,
-          threadId: opts.evt.threadId,
-          conversationId: convId,
-          title: arg || null,
-          bidirectionalSync: true,
-          createdBy: opts.evt.senderOpenId,
-        });
-        await this.pool.sendCard({
-          botId: opts.botId,
-          chatId: opts.evt.chatId,
-          replyToMessageId: opts.evt.messageId,
-          replyInThread: Boolean(opts.evt.threadId),
-          card: buildNoticeCard({
-            title: '✅ 已新建并绑定会话',
-            markdown: `新会话 \`${convId}\` 已绑定到当前${opts.evt.threadId ? '话题' : '群聊'}。`,
-            template: 'green',
           }),
         });
         return true;
@@ -540,7 +626,7 @@ export class DaemonController {
             botId: opts.botId,
             chatId: opts.evt.chatId,
             replyToMessageId: opts.evt.messageId,
-            replyInThread: Boolean(opts.evt.threadId),
+            replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
             card: buildNoticeCard({
               title: '用法提示',
               markdown: '请提供要绑定的 Antigravity 会话 ID，例如：`/bind <conversation-uuid>`，或直接在 Antigravity App 管理面板中下拉选择绑定。',
@@ -561,7 +647,7 @@ export class DaemonController {
           botId: opts.botId,
           chatId: opts.evt.chatId,
           replyToMessageId: opts.evt.messageId,
-          replyInThread: Boolean(opts.evt.threadId),
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
           card: buildNoticeCard({
             title: '🔗 会话绑定成功',
             markdown: `当前${opts.evt.threadId ? '话题' : '群聊'}已绑定到 Antigravity 会话 \`${arg}\`。`,
@@ -579,7 +665,7 @@ export class DaemonController {
           botId: opts.botId,
           chatId: opts.evt.chatId,
           replyToMessageId: opts.evt.messageId,
-          replyInThread: Boolean(opts.evt.threadId),
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
           card: buildNoticeCard({
             title: '🔓 已解除绑定',
             markdown: '当前群/话题已与 Antigravity 会话解绑（本地会话记录保留不受影响）。',
@@ -596,7 +682,7 @@ export class DaemonController {
           botId: opts.botId,
           chatId: opts.evt.chatId,
           replyToMessageId: opts.evt.messageId,
-          replyInThread: Boolean(opts.evt.threadId),
+          replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
           card: buildNoticeCard({
             title: '🔄 双向同步设置已更新',
             markdown: `桌面端对话同步已**${enable ? '开启' : '关闭'}**。`,
@@ -608,6 +694,215 @@ export class DaemonController {
     }
 
     return false;
+  }
+
+  private async handleCreateAndBindNewSession(opts: {
+    evt: FeishuInboundMessageEvent;
+    botId: string;
+    role: Role;
+    title?: string;
+  }): Promise<void> {
+    if (!canCreateBranch(opts.role)) {
+      await this.pool.sendCard({
+        botId: opts.botId,
+        chatId: opts.evt.chatId,
+        replyToMessageId: opts.evt.messageId,
+        replyInThread: this.shouldReplyInThread(opts.evt.chatId, opts.evt.threadId, opts.evt.chatType),
+        card: buildNoticeCard({
+          title: '权限不足',
+          markdown: '暂无权限创建新分支会话。',
+        }),
+      });
+      return;
+    }
+
+    const bot = this.pool.getManagedBot(opts.botId);
+    const title = opts.title?.trim() || undefined;
+    // In group chats, open a dedicated Feishu thread for the new branch so multiple branches stay isolated!
+    const openBranchThread = opts.evt.chatType === 'group';
+    const convId = await this.agy.newConversation({
+      model: bot?.defaultModel || undefined,
+      title: title || `分支会话 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
+      prompt: title
+        ? `你现在已作为分支会话「${title}」绑定到飞书群协作话题。请简短确认已就绪，等待成员继续讨论。`
+        : `你现在已作为新分支会话绑定到飞书群协作话题。请简短问好，等待团队成员 @ 你下达任务。`,
+    });
+
+    const sent = await this.pool.sendCardWithMeta({
+      botId: opts.botId,
+      chatId: opts.evt.chatId,
+      replyToMessageId: opts.evt.messageId,
+      replyInThread: openBranchThread,
+      card: buildNoticeCard({
+        title: title ? `已开启分支话题：${title}` : '已开启新的分支话题',
+        markdown: '后续直接在本话题内 `@机器人` 回复，即可在独立上下文中协作，不会影响群里其他会话。',
+      }),
+    });
+
+    const boundThreadId = sent.threadId || opts.evt.threadId || null;
+    this.db.upsertBinding({
+      botId: opts.botId,
+      chatId: opts.evt.chatId,
+      threadId: boundThreadId,
+      conversationId: convId,
+      title: title || null,
+      bidirectionalSync: true,
+      createdBy: opts.evt.senderOpenId,
+    });
+  }
+
+  private async launchBranchConversation(opts: {
+    botId: string;
+    chatId: string;
+    chatType: string;
+    existingThreadId?: string | null;
+    messageId: string;
+    senderOpenId: string;
+    senderName: string;
+    role: Role;
+    title?: string;
+    content: string;
+    mentions: MentionInfo[];
+    attachments: AttachmentInfo[];
+  }): Promise<void> {
+    const bot = this.pool.getManagedBot(opts.botId);
+    if (!bot) return;
+    const branchTitle =
+      opts.title?.trim() ||
+      (opts.content ? opts.content.slice(0, 28) : `分支会话 ${opts.chatId.slice(-4)}`);
+    const openBranchThread = opts.chatType === 'group';
+
+    const convId = await this.agy.newConversation({
+      model: bot.defaultModel || undefined,
+      title: branchTitle,
+      prompt: this.formatPromptForAgent({
+        botName: bot.name,
+        chatId: opts.chatId,
+        threadId: opts.existingThreadId || null,
+        senderName: opts.senderName,
+        senderOpenId: opts.senderOpenId,
+        role: opts.role,
+        mentions: opts.mentions,
+        content: opts.content,
+        attachments: opts.attachments,
+      }),
+    });
+
+    // Send streaming card first with reply_in_thread: true so Feishu creates & returns the new thread_id!
+    const tempBinding = this.db.upsertBinding({
+      botId: opts.botId,
+      chatId: opts.chatId,
+      threadId: opts.existingThreadId || null,
+      conversationId: convId,
+      title: branchTitle,
+      bidirectionalSync: true,
+      triggerMode: 'mention',
+      createdBy: opts.senderOpenId,
+    });
+
+    const sent = await this.pool.sendCardWithMeta({
+      botId: opts.botId,
+      chatId: opts.chatId,
+      replyToMessageId: opts.messageId,
+      replyInThread: openBranchThread,
+      card: buildStreamingCard({
+        status: 'running',
+        botId: opts.botId,
+        bindingId: tempBinding.id,
+        conversationId: convId,
+        conversationTitle: branchTitle,
+        senderName: opts.senderName,
+        senderOpenId: opts.senderOpenId,
+        bodyMarkdown: '_已为你开启独立分支话题，正在思考中…_',
+        queueCount: 0,
+      }),
+    });
+
+    let finalBinding = tempBinding;
+    const boundThreadId = sent.threadId || opts.existingThreadId || null;
+    if (boundThreadId && boundThreadId !== tempBinding.threadId) {
+      // Re-bind specifically to the newly created Feishu thread so main chat stays clean
+      if (!opts.existingThreadId) {
+        this.db.deleteBinding(tempBinding.id);
+      }
+      finalBinding = this.db.upsertBinding({
+        botId: opts.botId,
+        chatId: opts.chatId,
+        threadId: boundThreadId,
+        conversationId: convId,
+        title: branchTitle,
+        bidirectionalSync: true,
+        triggerMode: 'mention',
+        createdBy: opts.senderOpenId,
+      });
+    }
+
+    this.db.setActiveTurn({
+      conversationId: convId,
+      source: 'feishu',
+      botId: opts.botId,
+      bindingId: finalBinding.id,
+      queueItemId: null,
+      initiatorOpenId: opts.senderOpenId,
+      initiatorName: opts.senderName,
+      initiatorRole: opts.role,
+      mentions: opts.mentions,
+      cardMessageId: sent.messageId,
+      interruptMode: 'none',
+      interruptBy: null,
+    });
+
+    if (sent.messageId) {
+      this.startStreamer({
+        conversationId: convId,
+        conversationTitle: branchTitle,
+        botId: opts.botId,
+        bindingId: finalBinding.id,
+        chatId: opts.chatId,
+        threadId: boundThreadId,
+        cardMessageId: sent.messageId,
+        senderName: opts.senderName,
+        senderOpenId: opts.senderOpenId,
+        baselineStepIndex: -1,
+      });
+    }
+  }
+
+  private async buildSessionListCardForChat(opts: {
+    botId: string;
+    chatId: string;
+    threadId: string | null;
+    canManage: boolean;
+  }): Promise<Record<string, unknown>> {
+    const conversations = await this.agy.listLocalConversations(15);
+    const chatBindings = this.db.listBindingsByChat(opts.botId, opts.chatId);
+    const routingMode = this.db.getChatRoutingMode(opts.botId, opts.chatId);
+
+    const sessions = conversations.map((c) => {
+      const bound = chatBindings.find((b) => b.conversationId === c.id);
+      const boundLabel = bound
+        ? bound.threadId
+          ? bound.threadId === opts.threadId
+            ? '当前话题'
+            : '本群话题'
+          : '本群主会话'
+        : undefined;
+      return {
+        id: c.id,
+        title: c.title,
+        runState: c.runState,
+        boundLabel,
+      };
+    });
+
+    return buildSessionListCard({
+      botId: opts.botId,
+      chatId: opts.chatId,
+      threadId: opts.threadId,
+      canManage: opts.canManage,
+      routingMode,
+      sessions,
+    });
   }
 
   // ---- Dispatch & Queueing ----
@@ -667,7 +962,7 @@ export class DaemonController {
           botId: item.botId,
           chatId: item.chatId,
           replyToMessageId: item.messageId,
-          replyInThread: Boolean(item.threadId),
+          replyInThread: this.shouldReplyInThread(item.chatId, item.threadId),
           card: runningCard,
         });
       }
@@ -757,6 +1052,7 @@ export class DaemonController {
 
     const streamer = new TurnStreamer({
       ...opts,
+      replyInThread: this.shouldReplyInThread(opts.chatId, opts.threadId),
       client,
       getQueueCount: () => this.db.listPendingQueue(opts.conversationId).length,
     });
@@ -836,7 +1132,7 @@ export class DaemonController {
         botId: opts.botId,
         chatId: opts.chatId,
         replyToMessageId: opts.replyToMessageId,
-        replyInThread: Boolean(opts.threadId),
+        replyInThread: this.shouldReplyInThread(opts.chatId, opts.threadId),
         card: buildNoticeCard({ title: '🛑 正在打断当前任务', markdown: note, template: 'orange' }),
       });
     }
@@ -1018,6 +1314,193 @@ export class DaemonController {
       };
     }
 
+    if (action === 'session_list_refresh') {
+      const targetChatId = String(evt.actionValue.chatId || evt.chatId || '');
+      const targetThreadId = String(evt.actionValue.threadId || '') || null;
+      const card = await this.buildSessionListCardForChat({
+        botId: evt.botId,
+        chatId: targetChatId,
+        threadId: targetThreadId,
+        canManage: canManageSession(role),
+      });
+      return {
+        toast: { type: 'info', content: '会话列表已刷新' },
+        card: { type: 'raw', data: card },
+      };
+    }
+
+    if (action === 'toggle_routing_mode') {
+      if (!canManageSession(role)) {
+        return { toast: { type: 'warning', content: '仅 Owner 或 Admin 可切换群路由模式' } };
+      }
+      const targetChatId = String(evt.actionValue.chatId || evt.chatId || '');
+      const targetThreadId = String(evt.actionValue.threadId || '') || null;
+      const current = this.db.getChatRoutingMode(evt.botId, targetChatId);
+      const next = current === 'router' ? 'pinned' : 'router';
+      this.db.setChatRoutingMode(evt.botId, targetChatId, next);
+      const card = await this.buildSessionListCardForChat({
+        botId: evt.botId,
+        chatId: targetChatId,
+        threadId: targetThreadId,
+        canManage: true,
+      });
+      return {
+        toast: {
+          type: 'success',
+          content: next === 'router' ? '已切换为「智能多会话路由」' : '已切换为「固定主会话」',
+        },
+        card: { type: 'raw', data: card },
+      };
+    }
+
+    if (action === 'session_switch') {
+      if (!canManageSession(role)) {
+        return { toast: { type: 'warning', content: '仅 Owner 或 Admin 可切换会话绑定' } };
+      }
+      const targetChatId = String(evt.actionValue.chatId || evt.chatId || '');
+      const targetThreadId = String(evt.actionValue.threadId || '') || null;
+      const targetConvId = String(evt.actionValue.conversationId || '');
+      const targetTitle = String(evt.actionValue.title || '') || null;
+      if (!targetChatId || !targetConvId) {
+        return { toast: { type: 'error', content: '缺少目标会话信息' } };
+      }
+      this.db.upsertBinding({
+        botId: evt.botId,
+        chatId: targetChatId,
+        threadId: targetThreadId,
+        conversationId: targetConvId,
+        title: targetTitle,
+        bidirectionalSync: true,
+        createdBy: evt.operatorOpenId,
+      });
+      const card = await this.buildSessionListCardForChat({
+        botId: evt.botId,
+        chatId: targetChatId,
+        threadId: targetThreadId,
+        canManage: true,
+      });
+      return {
+        toast: { type: 'success', content: `已切换至「${targetTitle || targetConvId.slice(0, 8)}」` },
+        card: { type: 'raw', data: card },
+      };
+    }
+
+    if (action === 'session_archive') {
+      if (!canManageSession(role)) {
+        return { toast: { type: 'warning', content: '仅 Owner 或 Admin 可归档会话' } };
+      }
+      const targetChatId = String(evt.actionValue.chatId || evt.chatId || '');
+      const targetThreadId = String(evt.actionValue.threadId || '') || null;
+      const targetConvId = String(evt.actionValue.conversationId || '');
+      const targetTitle = String(evt.actionValue.title || targetConvId.slice(0, 8));
+      if (!targetConvId) {
+        return { toast: { type: 'error', content: '缺少目标会话 ID' } };
+      }
+      await this.agy.updateConversation(targetConvId, { archived: true });
+      this.db.deleteBindingsByConversation(targetConvId);
+      const card = await this.buildSessionListCardForChat({
+        botId: evt.botId,
+        chatId: targetChatId,
+        threadId: targetThreadId,
+        canManage: true,
+      });
+      return {
+        toast: { type: 'success', content: `已归档「${targetTitle}」并自动解绑` },
+        card: { type: 'raw', data: card },
+      };
+    }
+
+    if (action === 'pick_route_binding' || action === 'pick_route_new_branch') {
+      const routeId = String(evt.actionValue.routeId || '');
+      const pr = this.db.getPendingRoute(routeId);
+      if (!pr || pr.status !== 'pending') {
+        return { toast: { type: 'info', content: '该消息已经完成路由' } };
+      }
+      const isAllowed = canManageSession(role) || pr.senderOpenId === evt.operatorOpenId;
+      if (!isAllowed) {
+        return { toast: { type: 'warning', content: '仅消息发起人或管理员可选择路由目标' } };
+      }
+
+      this.db.updatePendingRouteStatus(pr.id, 'routed');
+
+      if (action === 'pick_route_new_branch') {
+        void this.launchBranchConversation({
+          botId: pr.botId,
+          chatId: pr.chatId,
+          chatType: 'group',
+          messageId: pr.messageId,
+          senderOpenId: pr.senderOpenId,
+          senderName: pr.senderName,
+          role: role || 'collaborator',
+          content: pr.content,
+          mentions: pr.mentions,
+          attachments: pr.attachments,
+        }).catch((err) => console.error('[agy-feishu] pick_route_new_branch error:', err));
+
+        return {
+          toast: { type: 'success', content: '正在新分支话题中为你执行…' },
+          card: {
+            type: 'raw',
+            data: buildRoutePickerCard({
+              routeId: pr.id,
+              botId: pr.botId,
+              chatId: pr.chatId,
+              preview: pr.content,
+              candidates: [],
+              resolvedLabel: '新开独立分支话题',
+            }),
+          },
+        };
+      }
+
+      const targetBindId = String(evt.actionValue.bindingId || '');
+      const targetBinding = this.db.getBinding(targetBindId);
+      if (!targetBinding) {
+        return { toast: { type: 'error', content: '目标绑定已不存在' } };
+      }
+
+      const item = this.db.enqueueItem({
+        conversationId: targetBinding.conversationId,
+        bindingId: targetBinding.id,
+        botId: pr.botId,
+        chatId: pr.chatId,
+        threadId: targetBinding.threadId,
+        messageId: pr.messageId,
+        senderOpenId: pr.senderOpenId,
+        senderName: pr.senderName,
+        content: pr.content,
+        mentions: pr.mentions,
+        attachments: pr.attachments,
+        priority: 0,
+      });
+
+      const activeTurn = this.db.getActiveTurn(targetBinding.conversationId);
+      if (!activeTurn) {
+        void this.dispatchNext(targetBinding.conversationId, item.id).catch((err) =>
+          console.error('[agy-feishu] pick_route_binding dispatch error:', err),
+        );
+      }
+
+      const convTitle = await this.agy
+        .getConversationTitle(targetBinding.conversationId)
+        .catch(() => targetBinding.title || '目标会话');
+
+      return {
+        toast: { type: 'success', content: `已路由至「${convTitle}」` },
+        card: {
+          type: 'raw',
+          data: buildRoutePickerCard({
+            routeId: pr.id,
+            botId: pr.botId,
+            chatId: pr.chatId,
+            preview: pr.content,
+            candidates: [],
+            resolvedLabel: convTitle,
+          }),
+        },
+      };
+    }
+
     return { toast: { type: 'info', content: '已收到操作' } };
   }
 
@@ -1066,7 +1549,7 @@ export class DaemonController {
       botId: binding.botId,
       chatId: binding.chatId,
       replyToMessageId: turn?.cardMessageId || undefined,
-      replyInThread: Boolean(binding.threadId),
+      replyInThread: this.shouldReplyInThread(binding.chatId, binding.threadId),
       card,
     });
 
@@ -1292,6 +1775,7 @@ export class DaemonController {
       chatId: target.chatId,
       threadId: target.threadId,
       replyToMessageId: turn?.cardMessageId || target.threadId || undefined,
+      replyInThread: this.shouldReplyInThread(target.chatId, target.threadId),
       filePath: opts.filePath,
       fileName: opts.fileName,
     });

@@ -37,6 +37,7 @@ import {
   listBotFeishuChats,
   listChatFeishuThreads,
 } from '../shared/feishu-chats.js';
+import { syncBotSlashCommands } from '../shared/feishu-slash-commands.js';
 import { callDaemonIpc, isDaemonReachable } from '../shared/ipc.js';
 import {
   deleteSecret,
@@ -538,6 +539,53 @@ async function main(): Promise<void> {
       return {
         content: [{ type: 'text', text: 'Deleted bot' }],
         structuredContent: snapshot,
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_sync_slash_commands',
+    {
+      title: 'Sync Feishu Native Slash Command Menu',
+      description:
+        'App-only tool to register agy-feishu slash commands (/list, /new, /archive, /status, /stop, /clear, /menu) on a Feishu bot.',
+      inputSchema: {
+        botId: z.string().min(1),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const bot = db.getBot(args.botId);
+      if (!bot) {
+        return {
+          content: [{ type: 'text', text: 'Bot not found' }],
+          structuredContent: { ok: false, error: '找不到该机器人' },
+        };
+      }
+      const secret = loadSecret(bot.secretKey);
+      if (!secret) {
+        return {
+          content: [{ type: 'text', text: 'Missing secret' }],
+          structuredContent: { ok: false, error: '缺少 App Secret' },
+        };
+      }
+      const client = new lark.Client({
+        appId: bot.appId,
+        appSecret: secret,
+        domain: bot.domain === 'lark' ? lark.Domain.Lark : lark.Domain.Feishu,
+        loggerLevel: lark.LoggerLevel.error,
+        logger: {
+          error: writeStderr,
+          warn: writeStderr,
+          info: () => undefined,
+          debug: () => undefined,
+          trace: () => undefined,
+        },
+      });
+      const res = await syncBotSlashCommands(client);
+      return {
+        content: [{ type: 'text', text: res.ok ? `Synced ${res.total} slash commands` : res.error || 'Failed' }],
+        structuredContent: res,
       };
     },
   );

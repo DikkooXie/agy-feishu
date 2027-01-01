@@ -43,6 +43,14 @@ export function canManageSession(role: Role | null): boolean {
   return role === 'owner' || role === 'admin';
 }
 
+/**
+ * Collaborators, Admins, and Owners can all open new branch sessions (/new or Router branch).
+ * Archiving, switching existing bindings, and interrupting remain Owner/Admin only.
+ */
+export function canCreateBranch(role: Role | null): boolean {
+  return role === 'owner' || role === 'admin' || role === 'collaborator';
+}
+
 export function canInterrupt(role: Role | null): boolean {
   return role === 'owner' || role === 'admin';
 }
